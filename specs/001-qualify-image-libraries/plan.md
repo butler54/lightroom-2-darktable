@@ -22,6 +22,7 @@ but modin/ray are notebook-proven on 3.12 — the notebook itself notes modin
 breaks on 3.13+).
 
 **Primary Dependencies**:
+
 - `typer` + `rich` — CLI and console output (already declared in pyproject)
 - `ray[all]` — parallel hashing and catalog table scans (already declared;
   notebook-proven at exactly this scale: 70k files hashed on donnager)
@@ -67,14 +68,14 @@ local scan (relevant extensions only hashed; all files enumerated).
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
-| Principle | Gate | Status |
-|-----------|------|--------|
-| I. Lightroom source of truth | Catalog opened read-only/immutable; `consolidated.lrcat` is the only Lightroom authority; notebook-era flags (old `catalog-2-v13.lrcat`) MUST NOT be reused for Lightroom context | PASS |
-| II. De-duplicate and rationalize | SHA-256 grouping across local + nas indexes; duplicate results reported, never auto-resolved | PASS |
-| III. Test first; document second; execute third | Tasks will order tests before implementation; every notebook rule (extension taxonomy, excluded dirs, pick filter, path mappings) gets a unit test; the feature is entirely analysis — there is no write mode at all | PASS |
-| IV. Final deletion requires explicit human action | No delete/move/rename code path exists anywhere in the feature; outputs are reports only | PASS |
-| Data Safety Constraints | Writes confined to XDG data dir; machine + human readable reports before any future action | PASS |
-| Governance / workflow | Spec-driven via Spec Kit; no weakening of Principles I or IV anywhere downstream | PASS |
+| Principle                                         | Gate                                                                                                                                                                                                                 | Status |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| I. Lightroom source of truth                      | Catalog opened read-only/immutable; `consolidated.lrcat` is the only Lightroom authority; notebook-era flags (old `catalog-2-v13.lrcat`) MUST NOT be reused for Lightroom context                                    | PASS   |
+| II. De-duplicate and rationalize                  | SHA-256 grouping across local + nas indexes; duplicate results reported, never auto-resolved                                                                                                                         | PASS   |
+| III. Test first; document second; execute third   | Tasks will order tests before implementation; every notebook rule (extension taxonomy, excluded dirs, pick filter, path mappings) gets a unit test; the feature is entirely analysis — there is no write mode at all | PASS   |
+| IV. Final deletion requires explicit human action | No delete/move/rename code path exists anywhere in the feature; outputs are reports only                                                                                                                             | PASS   |
+| Data Safety Constraints                           | Writes confined to XDG data dir; machine + human readable reports before any future action                                                                                                                           | PASS   |
+| Governance / workflow                             | Spec-driven via Spec Kit; no weakening of Principles I or IV anywhere downstream                                                                                                                                     | PASS   |
 
 No violations — Complexity Tracking not required.
 

@@ -106,8 +106,7 @@ decision, rationale, and alternatives considered.
 - **Decision**: A nas-sourced duplicate member "is indexed" iff its SHA-256
   matches at least one local `FileRecord` referenced by the consolidated
   catalog; that member's collection/pick context comes from the same
-  matched local record. Nas members with no local copy are `in_catalog =
-  false`, `collection_member`/`pick` = null.
+  matched local record. Nas members with no local copy are `in_catalog = false`, `collection_member`/`pick` = null.
 - **Rationale**: Only the consolidated catalog is the Lightroom authority
   (constitution Principle I; FR-007); hash-only matching (clarify Q1)
   leaves this as the only consistent definition.
@@ -145,7 +144,7 @@ decision, rationale, and alternatives considered.
 
 - **Decision**: `tests/fixtures/lrcat_ddl.sql` builds a synthetic SQLite
   catalog with the six required tables and a handful of seed rows
-  (in-collection, not-in-collection, pick<0, missing-on-disk, duplicate
+  (in-collection, not-in-collection, pick\<0, missing-on-disk, duplicate
   cases); tests copy it to a temp `.lrcat` and point `constants`/CLI args
   at a fixture tree.
 - **Rationale**: SC-007 requires a fixture catalog; the real catalog is

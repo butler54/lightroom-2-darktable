@@ -27,10 +27,11 @@ git config --get remote.origin.url
 Parse the remote URL and determine:
 
 1. **Repository owner**: Extract from the URL (e.g., `github` from `https://github.com/github/spec-kit.git`)
-2. **Repository name**: Extract from the URL (e.g., `spec-kit` from `https://github.com/github/spec-kit.git`)
-3. **Is GitHub**: Whether the remote points to a GitHub repository
+1. **Repository name**: Extract from the URL (e.g., `spec-kit` from `https://github.com/github/spec-kit.git`)
+1. **Is GitHub**: Whether the remote points to a GitHub repository
 
 Supported URL formats:
+
 - HTTPS: `https://github.com/<owner>/<repo>.git`
 - SSH: `git@github.com:<owner>/<repo>.git`
 
@@ -41,5 +42,6 @@ Supported URL formats:
 ## Graceful Degradation
 
 If Git is not installed, the directory is not a Git repository, or no remote is configured:
+
 - Return an empty result
 - Do NOT error — other workflows should continue without Git remote information
