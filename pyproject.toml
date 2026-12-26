@@ -29,7 +29,13 @@ dependencies = [
   "rich",
   "ray[all]",
   "modin",
+  "platformdirs",
+  "pyarrow",
+  "pandas",
 ]
+
+[project.scripts]
+l2d = "lightroom_2_darktable.cli:main"
 
 [project.urls]
 Documentation = "https://github.com/butler54/lightroom-2-darktable#readme"
@@ -70,8 +76,8 @@ exclude_lines = [
 ]
 
 [tool.ruff]
-# shortcut: .specify is vendored Spec Kit scaffolding, not project source; hatch fmt lint rules do not apply
-extend-exclude = [".specify"]
+# shortcut: vendored/reference artifacts, not project source; lint rules do not apply
+extend-exclude = [".specify", "lightroom-darktable-donnager-development"]
 
 [tool.ruff.lint]
 preview = true
