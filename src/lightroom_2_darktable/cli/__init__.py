@@ -9,14 +9,22 @@ XDG data dir; the nas is never contacted by default.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import pathlib
 
+import pandas as pd
 import typer
 
-from lightroom_2_darktable import console, constants, outputs, scanner
-
-if TYPE_CHECKING:
-    import pathlib
+from lightroom_2_darktable import (
+    catalog,
+    console,
+    constants,
+    nas_index,
+    outputs,
+    scanner,
+)
+from lightroom_2_darktable import (
+    qualify as qual,
+)
 
 app = typer.Typer(
     help="Qualify the local photo library against Lightroom (read-only).",
@@ -66,6 +74,55 @@ def scan(
     console.out.print(summary)
     if errors:
         raise typer.Exit(code=3)
+
+
+@app.command()
+def qualify(
+    catalog_path: pathlib.Path = constants.CATALOG_PATH,
+    index: pathlib.Path | None = None,
+    nas_index_path: pathlib.Path | None = None,
+    output_dir: pathlib.Path | None = None,
+) -> None:
+    """Report missing, unknown, companion, and duplicate tables (US1).
+
+    Raises:
+        typer.Exit: Exit code 2 on missing inputs.
+    """
+    index_path = index or outputs.find_latest_table("file_index")
+    if index_path is None or not index_path.exists():
+        console.err.print("[red]no local index found; run `l2d scan` first[/red]")
+        raise typer.Exit(code=2)
+    nas_path = nas_index_path or pathlib.Path.cwd() / constants.NAS_INDEX_PATH
+
+    local_index = pd.read_parquet(index_path)
+    images = catalog.load_images(catalog_path)
+    nas = nas_index.load_nas_index(nas_path)
+
+    run = outputs.new_run_dir(output_dir)
+    tables = {
+        "missing_on_disk": qual.missing_on_disk(images, local_index),
+        "unknown_to_lightroom": qual.unknown_to_lightroom(images, local_index),
+        "companions": qual.companions(images, local_index),
+        "duplicates": qual.duplicates(local_index, nas, images),
+    }
+    paths = {name: outputs.write_table(frame, name, run) for name, frame in tables.items()}
+    outputs.write_manifest(
+        run,
+        inputs={
+            "catalog": catalog_path.as_posix(),
+            "index": index_path.as_posix(),
+            "nas_index": nas_path.as_posix(),
+        },
+        row_counts={name: len(frame) for name, frame in tables.items()},
+        error_count=0,
+    )
+    lines = [f"qualify: {len(images)} catalog images, index {index_path}"]
+    lines += [
+        f"  {name}: {len(tables[name])} rows -> {path}" for name, path in paths.items()
+    ]
+    summary = "\n".join(lines) + "\n"
+    outputs.write_summary(summary, run)
+    console.out.print(summary)
 
 
 def main() -> None:

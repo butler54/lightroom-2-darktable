@@ -77,6 +77,27 @@ def write_manifest(
     return path
 
 
+def find_latest_table(name: str, base: pathlib.Path | None = None) -> pathlib.Path | None:
+    """Locate the most recent run's ``<name>.parquet``.
+
+    Args:
+        name: Table name (e.g. ``file_index``).
+        base: Output root; defaults to the XDG data dir.
+
+    Returns:
+        Path of the newest matching table across runs, or None.
+    """
+    root = base or pathlib.Path(platformdirs.user_data_dir("lightroom_2_darktable"))
+    runs_root = root / "runs"
+    if not runs_root.exists():
+        return None
+    for run in sorted(runs_root.iterdir(), reverse=True):
+        candidate = run / f"{name}.parquet"
+        if candidate.exists():
+            return candidate
+    return None
+
+
 def write_summary(text: str, run: pathlib.Path) -> pathlib.Path:
     """Write the human-readable run summary next to the tables.
 
