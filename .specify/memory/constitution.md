@@ -1,18 +1,3 @@
-<!--
-Sync Impact Report
-- Version change: (unratified template) → 1.0.0
-- Modified principles: none (initial ratification; template placeholders resolved)
-- Added sections:
-  - Core Principles I–IV (from project goals)
-  - Data Safety Constraints
-  - Development Workflow
-  - Governance
-- Removed sections: none
-- Follow-up TODOs: none; all placeholders resolved
-This report is temporary scratch material for human review and should be
-removed before the amended constitution is committed.
--->
-
 # lightroom-2-darktable Constitution
 
 ## Core Principles
@@ -68,6 +53,26 @@ unverified code must never be the first thing to touch it.
 Rationale: photos are irreplaceable; the cost of a false deletion vastly
 exceeds the cost of a manual review step.
 
+### V. Remote Collection Runs on the Source Node
+
+- When measuring or indexing data on a remote node (e.g., donnager, the
+  nas), tooling MUST execute on that node itself and repatriate only the
+  results (index files, tables), rather than interrogating the remote
+  filesystem over per-file SSH round-trips or network mounts.
+- Tooling MUST NOT scan or hash remote trees through a mount or repeated
+  remote calls; only the small result files cross the network.
+- Remote execution is opt-in and explicit: a default run of any analysis
+  MUST NOT contact remote nodes; remote collection happens only when a
+  gap is discovered and deliberately actioned.
+- Tools shipped to a remote node MUST be self-contained (stdlib-only
+  unless the node is already provisioned) and compatible with the node's
+  own Python (both current nodes run 3.13+).
+
+Rationale: measurement is IO-bound and must happen where the disk is;
+moving megabytes of results beats moving gigabytes of data or paying
+per-file network round-trips. It also keeps read-only guarantees on the
+remote side auditable: the shipped tool reports, it never acts.
+
 ## Data Safety Constraints
 
 - All destructive risk is concentrated behind the human deletion gate
@@ -108,4 +113,13 @@ exceeds the cost of a manual review step.
 - Runtime development guidance lives in `.specify/memory/` alongside this
   document.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-26 | **Last Amended**: 2026-12-26
+## Amendment Log
+
+- **1.0.0** (2026-12-26): Initial ratification — Core Principles I–IV,
+  Data Safety Constraints, Development Workflow, Governance.
+- **1.1.0** (2026-12-26): Added Core Principle V (Remote Collection Runs
+  on the Source Node); removed the temporary Sync Impact Report from the
+  committed document. Proposed during feature `001-qualify-image-libraries`
+  and approved by the repository owner.
+
+**Version**: 1.1.0 | **Ratified**: 2026-12-26 | **Last Amended**: 2026-12-26
