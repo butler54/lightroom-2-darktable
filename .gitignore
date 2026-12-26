@@ -32,6 +32,10 @@ _*/
 #OS X 
 .DS_Store
 
+# Python
+__pycache__/
+*.pyc
+
 # pyenv file to fix local python version
 .python-version
 
@@ -49,3 +53,15 @@ site
 tmp_bin_test
 .mypy_cache
 .ruff_cache
+
+# Notebook exception: the donnager development notebooks are data/reference
+# artifacts and MUST be committed despite the global *.ipynb ignore (FR-015).
+!lightroom-darktable-donnager-development/**/*.ipynb
+
+# Preserved inner repo metadata from the donnager checkout (history is on
+# origin/cli); kept for recovery, never committed.
+.git-donnager/
+
+# direnv files hold credentials (SMB password) — NEVER commit
+.envrc
+
