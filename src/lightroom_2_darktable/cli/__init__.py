@@ -20,6 +20,7 @@ from lightroom_2_darktable import (
     constants,
     nas_index,
     outputs,
+    replication,
     scanner,
 )
 from lightroom_2_darktable import (
@@ -121,6 +122,60 @@ def qualify(
         f"  {name}: {len(tables[name])} rows -> {path}" for name, path in paths.items()
     ]
     summary = "\n".join(lines) + "\n"
+    outputs.write_summary(summary, run)
+    console.out.print(summary)
+
+
+@app.command()
+def replicate(
+    index: pathlib.Path | None = None,
+    nas_index_path: pathlib.Path | None = None,
+    output_dir: pathlib.Path | None = None,
+) -> None:
+    """Score replication of the nas index against the local set (US2).
+
+    Raises:
+        typer.Exit: Exit code 2 on missing inputs.
+    """
+    index_path = index or outputs.find_latest_table("file_index")
+    if index_path is None or not index_path.exists():
+        console.err.print("[red]no local index found; run `l2d scan` first[/red]")
+        raise typer.Exit(code=2)
+    nas_path = nas_index_path or pathlib.Path.cwd() / constants.NAS_INDEX_PATH
+    if not nas_path.exists():
+        console.err.print(f"[red]nas index {nas_path} does not exist[/red]")
+        raise typer.Exit(code=2)
+
+    local_index = pd.read_parquet(index_path)
+    nas = nas_index.load_nas_index(nas_path)
+    # Catalog context is read-only; a missing catalog degrades to nulls.
+    images = (
+        catalog.load_images(constants.CATALOG_PATH)
+        if constants.CATALOG_PATH.exists()
+        else pd.DataFrame(columns=["full_path", "in_collection", "pick"])
+    )
+
+    result = replication.replication(nas, local_index, images)
+    counts = replication.summarize(result)
+
+    run = outputs.new_run_dir(output_dir)
+    table_path = outputs.write_table(result, "replication", run)
+    outputs.write_manifest(
+        run,
+        inputs={"index": index_path.as_posix(), "nas_index": nas_path.as_posix()},
+        row_counts={"replication": len(result)},
+        error_count=0,
+    )
+    relevant = counts["replicated"] + counts["missing-locally"]
+    summary = (
+        f"replicate: {len(result)} nas entries\n"
+        f"  replicated: {counts['replicated']}\n"
+        f"  missing-locally: {counts['missing-locally']}"
+        f" (of which expected-discarded: {counts['expected-discarded-missing']})\n"
+        f"  not-relevant: {counts['not-relevant']}\n"
+        f"  reconciliation: replicated + missing-locally = {relevant} relevant entries\n"
+        f"  table: {table_path}"
+    )
     outputs.write_summary(summary, run)
     console.out.print(summary)
 
