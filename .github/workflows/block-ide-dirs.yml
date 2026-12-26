@@ -1,0 +1,27 @@
+name: block-ide-dirs
+
+# Satisfies the repository ruleset "Supply chain: block IDE/agent config",
+# which requires a status check named `block-ide-dirs` before merge to main.
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+jobs:
+  block-ide-dirs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fail if IDE or agent config files are tracked
+        run: |
+          BAD=$(git ls-files | grep -E '^(\.idea|\.vscode|\.opencode|\.claude|\.cursor|\.codex|\.trae|\.aider|\.ipynb_checkpoints)/' || true)
+          if [ -n "$BAD" ]; then
+            echo "IDE/agent config files must not be committed:"
+            echo "$BAD"
+            exit 1
+          fi
+          echo "No IDE/agent config files found."
