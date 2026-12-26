@@ -71,6 +71,7 @@ def main(argv):
         return 2
 
     errors = 0
+    written = 0
     with open(out_path, "w", newline="", encoding="utf-8") as out:
         writer = csv.writer(out)
         writer.writerow(["", "paths", "extensions", "file_name", "directory", "sha"])
@@ -94,6 +95,11 @@ def main(argv):
                         sha,
                     ]
                 )
+                written += 1
+                # Progress on stderr: a multi-hour node scan must be auditable.
+                if written % 5000 == 0:
+                    sys.stderr.write(f"l2d-indexer: hashed {written} files\n")
+    sys.stderr.write(f"l2d-indexer: done, {written} files, {errors} errors\n")
     if errors:
         sys.stderr.write(f"{errors} files were unreadable\n")
         return 3
