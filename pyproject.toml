@@ -29,7 +29,13 @@ dependencies = [
   "rich",
   "ray[all]",
   "modin",
+  "platformdirs",
+  "pyarrow",
+  "pandas",
 ]
+
+[project.scripts]
+l2d = "lightroom_2_darktable.cli:main"
 
 [project.urls]
 Documentation = "https://github.com/butler54/lightroom-2-darktable#readme"
@@ -43,9 +49,18 @@ dev = [
 [tool.hatch.version]
 path = "src/lightroom_2_darktable/__about__.py"
 
+[tool.hatch.envs.default]
+# Match CI (3.12); local brew pythons are 3.13+ and ray is 3.12-proven
+python = "3.12"
+
+[tool.hatch.envs.hatch-test]
+# Match CI (3.12); ray/modin are proven on 3.12 (plan.md Technical Context)
+python = "3.12"
+
 [tool.hatch.envs.types]
 extra-dependencies = [
   "mypy>=1.0.0",
+  "pytest>=8.0",
 ]
 [tool.hatch.envs.types.scripts]
 check = "mypy --install-types --non-interactive {args:src/lightroom_2_darktable tests}"
@@ -70,8 +85,8 @@ exclude_lines = [
 ]
 
 [tool.ruff]
-# shortcut: .specify is vendored Spec Kit scaffolding, not project source; hatch fmt lint rules do not apply
-extend-exclude = [".specify"]
+# shortcut: vendored/reference artifacts, not project source; lint rules do not apply
+extend-exclude = [".specify", "lightroom-darktable-donnager-development"]
 
 [tool.ruff.lint]
 preview = true

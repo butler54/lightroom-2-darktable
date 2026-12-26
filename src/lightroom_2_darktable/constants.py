@@ -1,0 +1,104 @@
+# SPDX-FileCopyrightText: 2025-present Chris Butler <chris@thebutlers.me>
+#
+# SPDX-License-Identifier: Apache-2.0
+"""Personal constants for the lightroom-2-darktable qualification tool.
+
+Everything here is specific to Chris's machines and libraries; minimal
+abstraction is deliberate (spec: "encode pathing / names with minimal
+abstraction").
+"""
+
+from __future__ import annotations
+
+import pathlib
+
+# --- Fixed paths (constitution Principle I: read-only inputs) ---
+
+REFERENCE_ROOT = pathlib.Path("/Volumes/photos-new")
+CATALOG_PATH = REFERENCE_ROOT / "2026_setup" / "consolidated" / "consolidated.lrcat"
+# Repo-relative nas index produced on donnager (FR-015: reused, never re-hashed).
+NAS_INDEX_PATH = pathlib.Path("lightroom-darktable-donnager-development/relevant_files.csv")
+
+# --- Extension taxonomy (notebook index_files.ipynb, FR-002) ---
+
+IMAGE_EXTENSIONS = {"jpg", "tif", "tiff", "png", "heic", "bmp", "gif", "jpeg", "hdr"}
+RAW_EXTENSIONS = {"cr2", "arw", "dng"}
+METADATA_EXTENSIONS = {"pano", "xmp", "psd", "ai"}
+MOVIE_EXTENSIONS = {"mov", "m4v", "avi"}
+ARCHIVE_EXTENSIONS = {"zip"}
+
+CONTENT_EXTENSIONS = IMAGE_EXTENSIONS | RAW_EXTENSIONS | MOVIE_EXTENSIONS
+RELEVANT_EXTENSIONS = CONTENT_EXTENSIONS | METADATA_EXTENSIONS | ARCHIVE_EXTENSIONS
+
+# --- Notebook discard rules (flags only — never scan filters, FR-001) ---
+
+EXCLUDED_DIRS = (
+    "/mnt/photos/chris-workcomputer-pictures-archive/IBM",
+    "/mnt/photos/new/.dtrash/",
+    "/mnt/photos/bron-old/",
+    "/mnt/photos/new-lighroom/2024/2024-03-16/",
+    "/mnt/photos/new-lighroom/2024/2024-03-14/",
+    "/mnt/photos/new-lighroom/2024/2024-03-13/",
+    "/mnt/photos/new-lighroom/2024/2024-03-15/",
+)
+
+# --- Display-hint mappings (FR-004: hints only, NEVER matching keys) ---
+# On donnager the photos-new drive was mounted at /mnt/apfs; /mnt/photos was
+# the nas. These mappings render plausible local hint paths for reports.
+
+PATH_MAPPINGS = {
+    "/mnt/photos": "/Volumes/photos-new",
+    "/home/chris/Pictures": "/Volumes/photos-new/new-lighroom",
+}
+
+
+def classify_extension(extension: str) -> str:
+    """Classify a lowercased file extension into the notebook taxonomy.
+
+    Args:
+        extension: Lowercased extension without a leading dot.
+
+    Returns:
+        One of "image", "raw", "metadata", "movie", "archive", or "other"
+        per data-model.md FileRecord.extension_class.
+    """
+    if extension in IMAGE_EXTENSIONS:
+        return "image"
+    if extension in RAW_EXTENSIONS:
+        return "raw"
+    if extension in METADATA_EXTENSIONS:
+        return "metadata"
+    if extension in MOVIE_EXTENSIONS:
+        return "movie"
+    if extension in ARCHIVE_EXTENSIONS:
+        return "archive"
+    return "other"
+
+
+def display_hint(path: str) -> str | None:
+    """Translate a remote path into a local display-hint path.
+
+    Args:
+        path: Original path as seen at the source node (e.g. /mnt/photos/...).
+
+    Returns:
+        The best-guess local path, or None when no mapping rule matches
+        (data-model.md FileRecord.unmappable_path).
+    """
+    for remote_root, local_root in PATH_MAPPINGS.items():
+        if path == remote_root or path.startswith(remote_root + "/"):
+            return local_root + path[len(remote_root) :]
+    return None
+
+
+def excluded_dir_match(path: str) -> bool:
+    """Check whether a path falls under a notebook excluded directory.
+
+    Args:
+        path: Original path as seen at the source node.
+
+    Returns:
+        True when any excluded-directory prefix matches (a discard-rule
+        flag only; it MUST NOT be used as a scan filter — FR-001).
+    """
+    return any(path.startswith(d.rstrip("/") + "/") for d in EXCLUDED_DIRS)

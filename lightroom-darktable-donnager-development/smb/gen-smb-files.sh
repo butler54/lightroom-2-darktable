@@ -1,0 +1,1 @@
+find /mnt/photos/ > ~/Pictures/smb-files.txt
