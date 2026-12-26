@@ -58,6 +58,35 @@ This has led to a desire to migrate to [darktable](https://www.darktable.org/) w
 1. Python: Why? I'm most comfortable with it.
 1. Make the collections ready for Darktable but import into darktable using darktable native interfaces: Keep the moving parts down
 
+## Qualification tooling (`l2d`)
+
+Read-only analysis of the photo library against the current Lightroom
+catalog. It never moves, renames, or deletes anything — all outputs are
+parquet tables plus summaries written under the XDG data directory
+(`~/Library/Application Support/lightroom_2_darktable/runs/<timestamp>/`).
+Final deletion always remains an explicit human action (project
+constitution, `.specify/memory/constitution.md`).
+
+```shell
+hatch shell
+l2d scan       # index /Volumes/photos-new and hash relevant files (ray-parallel)
+l2d qualify    # missing-on-disk, unknown-to-Lightroom, companions, duplicates
+l2d replicate  # score the nas index (relevant_files.csv) replication by sha256
+```
+
+Optional (never run by default; only when a gap is discovered):
+
+```shell
+l2d fetch-remote-index --host chris@donnager-linux.story-beta.ts.net
+```
+
+Runs the stdlib-only indexer ON the remote node and repatriates only the
+resulting CSV (constitution Principle V: remote collection runs on the
+source node).
+
+Exit codes: `0` success, `2` bad/missing input (e.g. volume not mounted),
+`3` completed but some files were unreadable (count in the summary).
+
 ## License
 
 `lightroom-2-darktable` is distributed under the terms of the [Apache-2.0](https://spdx.org/licenses/Apache-2.0.html) license.

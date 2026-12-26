@@ -24,9 +24,9 @@ ______________________________________________________________________
 
 **Purpose**: Preserve prior work, declare dependencies, pin personal constants.
 
-- [ ] T001 Commit `lightroom-darktable-donnager-development/` per FR-015 and research R11: add a `.gitignore` exception for its notebooks (`*.ipynb` is currently ignored — add `!lightroom-darktable-donnager-development/**/*.ipynb`), exclude caches (`.ruff_cache/`, `.mypy_cache/`, `.pytest_cache/`, `__pycache__/`), commit `relevant_files.csv`, `relevant.parquet`, notebooks, `src/`, `facts/`, `smb/`, `apfs/`; push via PR flow (branch protection)
-- [ ] T002 [P] Add dependencies to `pyproject.toml`: `platformdirs`, `pyarrow`; add `[project.scripts]` entry point `l2d = "lightroom_2_darktable.cli:main"` (research R5)
-- [ ] T003 Create `src/lightroom_2_darktable/constants.py`: reference root `/Volumes/photos-new`, catalog path `/Volumes/photos-new/2026_setup/consolidated/consolidated.lrcat`, nas index path `lightroom-darktable-donnager-development/relevant_files.csv`, extension taxonomy per FR-002 (data-model.md `FileRecord.extension_class`), notebook excluded directories, and display-hint path mappings per FR-004 (data-model.md `PathMapping`; `/mnt/photos` → `/Volumes/photos-new`, `/home/chris/Pictures` → `/Volumes/photos-new/new-lighroom`)
+- [x] T001 Commit `lightroom-darktable-donnager-development/` per FR-015 and research R11: add a `.gitignore` exception for its notebooks (`*.ipynb` is currently ignored — add `!lightroom-darktable-donnager-development/**/*.ipynb`), exclude caches (`.ruff_cache/`, `.mypy_cache/`, `.pytest_cache/`, `__pycache__/`), commit `relevant_files.csv`, `relevant.parquet`, notebooks, `src/`, `facts/`, `smb/`, `apfs/`; push via PR flow (branch protection)
+- [x] T002 [P] Add dependencies to `pyproject.toml`: `platformdirs`, `pyarrow`; add `[project.scripts]` entry point `l2d = "lightroom_2_darktable.cli:main"` (research R5)
+- [x] T003 Create `src/lightroom_2_darktable/constants.py`: reference root `/Volumes/photos-new`, catalog path `/Volumes/photos-new/2026_setup/consolidated/consolidated.lrcat`, nas index path `lightroom-darktable-donnager-development/relevant_files.csv`, extension taxonomy per FR-002 (data-model.md `FileRecord.extension_class`), notebook excluded directories, and display-hint path mappings per FR-004 (data-model.md `PathMapping`; `/mnt/photos` → `/Volumes/photos-new`, `/home/chris/Pictures` → `/Volumes/photos-new/new-lighroom`)
 
 **Checkpoint**: Prior data preserved in-repo; module skeleton runnable.
 
@@ -38,20 +38,20 @@ ______________________________________________________________________
 
 ### Tests (write first, verify they fail)
 
-- [ ] T004 [P] Tests for constants rules in `tests/lightroom_2_darktable/constants_test.py`: extension taxonomy classification (FR-002), excluded-dir prefix matching, display-hint mapping incl. unmappable roots (data-model.md `PathMapping`)
-- [ ] T005 [P] Tests for output writer in `tests/lightroom_2_darktable/outputs_test.py`: XDG run-directory creation, parquet round-trip, manifest provenance fields (data-model.md `QualificationTable` manifest)
-- [ ] T006 [P] Tests + fixture tree for the scanner in `tests/lightroom_2_darktable/scanner_test.py` with `tests/lightroom_2_darktable/fixtures/tree/` (seeded images, raws, sidecars, movies, archives, duplicates, an unreadable file): classification, SHA-256 hashing, `error` status + continue (data-model.md `FileRecord.readable`)
-- [ ] T007 [P] Tests + fixture catalog in `tests/lightroom_2_darktable/catalog_test.py` with `tests/lightroom_2_darktable/fixtures/lrcat_ddl.sql` (seed rows: in-collection, not-in-collection, pick\<0, missing-on-disk, duplicate): join derivation of `full_path` (data-model.md `LightroomImage.full_path`), `pick`, `in_collection`, and byte-identical catalog after access (SC-006)
-- [ ] T008 [P] Tests for the nas index loader in `tests/lightroom_2_darktable/nas_index_test.py`: loads `relevant_files.csv` shape (`paths, extensions, file_name, directory, sha`), sets `source=nas` (data-model.md `FileRecord.source`), applies display hints with `unmappable_path` flag (data-model.md `FileRecord.unmappable_path`)
+- [x] T004 [P] Tests for constants rules in `tests/lightroom_2_darktable/constants_test.py`: extension taxonomy classification (FR-002), excluded-dir prefix matching, display-hint mapping incl. unmappable roots (data-model.md `PathMapping`)
+- [x] T005 [P] Tests for output writer in `tests/lightroom_2_darktable/outputs_test.py`: XDG run-directory creation, parquet round-trip, manifest provenance fields (data-model.md `QualificationTable` manifest)
+- [x] T006 [P] Tests + fixture tree for the scanner in `tests/lightroom_2_darktable/scanner_test.py` with `tests/lightroom_2_darktable/fixtures/tree/` (seeded images, raws, sidecars, movies, archives, duplicates, an unreadable file): classification, SHA-256 hashing, `error` status + continue (data-model.md `FileRecord.readable`)
+- [x] T007 [P] Tests + fixture catalog in `tests/lightroom_2_darktable/catalog_test.py` with `tests/lightroom_2_darktable/fixtures/lrcat_ddl.sql` (seed rows: in-collection, not-in-collection, pick\<0, missing-on-disk, duplicate): join derivation of `full_path` (data-model.md `LightroomImage.full_path`), `pick`, `in_collection`, and byte-identical catalog after access (SC-006)
+- [x] T008 [P] Tests for the nas index loader in `tests/lightroom_2_darktable/nas_index_test.py`: loads `relevant_files.csv` shape (`paths, extensions, file_name, directory, sha`), sets `source=nas` (data-model.md `FileRecord.source`), applies display hints with `unmappable_path` flag (data-model.md `FileRecord.unmappable_path`)
 
 ### Implementation
 
-- [ ] T009 [P] Implement `src/lightroom_2_darktable/console.py` (rich console, port from donnager dev)
-- [ ] T010 [P] Implement `src/lightroom_2_darktable/outputs.py`: `platformdirs.user_data_dir("lightroom_2_darktable")` run dirs `runs/<UTC-timestamp>/`, parquet writer, `manifest.json` provenance, rich summary (research R4; FR-010)
-- [ ] T011 [P] Implement `src/lightroom_2_darktable/scanner.py`: whole-volume walk (no excluded-dir filters — `excluded_dir_match` flag only, data-model.md `FileRecord.excluded_dir_match`), extension classification, ray-parallel SHA-256 for relevant extensions (research R1), abort when root not mounted
-- [ ] T012 [P] Implement `src/lightroom_2_darktable/catalog.py`: immutable read-only SQLite access (`file:...?mode=ro&immutable=1`, research R3), `Adobe_images`+`AgLibraryFile`+`AgLibraryFolder`+`AgLibraryRootFolder` joins, `AgLibraryCollectionImage` collection membership, `pick` (FR-003)
-- [ ] T013 [P] Implement `src/lightroom_2_darktable/nas_index.py`: CSV/parquet loader to `FileRecord` shape with nas `source` and display hints (FR-015 reuse — never re-hash)
-- [ ] T014 Wire the typer app skeleton in `src/lightroom_2_darktable/cli/__init__.py` with `scan`, `qualify`, `replicate`, `fetch-remote-index` stubs per contracts/cli.md
+- [x] T009 [P] Implement `src/lightroom_2_darktable/console.py` (rich console, port from donnager dev)
+- [x] T010 [P] Implement `src/lightroom_2_darktable/outputs.py`: `platformdirs.user_data_dir("lightroom_2_darktable")` run dirs `runs/<UTC-timestamp>/`, parquet writer, `manifest.json` provenance, rich summary (research R4; FR-010)
+- [x] T011 [P] Implement `src/lightroom_2_darktable/scanner.py`: whole-volume walk (no excluded-dir filters — `excluded_dir_match` flag only, data-model.md `FileRecord.excluded_dir_match`), extension classification, ray-parallel SHA-256 for relevant extensions (research R1), abort when root not mounted
+- [x] T012 [P] Implement `src/lightroom_2_darktable/catalog.py`: immutable read-only SQLite access (`file:...?mode=ro&immutable=1`, research R3), `Adobe_images`+`AgLibraryFile`+`AgLibraryFolder`+`AgLibraryRootFolder` joins, `AgLibraryCollectionImage` collection membership, `pick` (FR-003)
+- [x] T013 [P] Implement `src/lightroom_2_darktable/nas_index.py`: CSV/parquet loader to `FileRecord` shape with nas `source` and display hints (FR-015 reuse — never re-hash)
+- [x] T014 Wire the typer app skeleton in `src/lightroom_2_darktable/cli/__init__.py` with `scan`, `qualify`, `replicate`, `fetch-remote-index` stubs per contracts/cli.md
 
 **Checkpoint**: Foundation ready — `l2d --help` works; all foundational tests green.
 
@@ -65,14 +65,14 @@ ______________________________________________________________________
 
 ### Tests for User Story 1 (write first, verify they fail)
 
-- [ ] T015 [P] [US1] Tests for qualification tables in `tests/lightroom_2_darktable/qualify_test.py` using the fixture tree + fixture catalog: missing-on-disk rows carry `pick`/`in_collection` (data-model.md `missing_on_disk`), unknown-to-lightroom covers content-class only (data-model.md `unknown_to_lightroom`), companions rule `<dir>/<stem>.xmp` both directions (research R8; data-model.md `companions`), duplicate groups flag `source` and consolidated-catalog context with nas members joined by hash→local→catalog (research R7; data-model.md `duplicates.parquet`)
+- [x] T015 [P] [US1] Tests for qualification tables in `tests/lightroom_2_darktable/qualify_test.py` using the fixture tree + fixture catalog: missing-on-disk rows carry `pick`/`in_collection` (data-model.md `missing_on_disk`), unknown-to-lightroom covers content-class only (data-model.md `unknown_to_lightroom`), companions rule `<dir>/<stem>.xmp` both directions (research R8; data-model.md `companions`), duplicate groups flag `source` and consolidated-catalog context with nas members joined by hash→local→catalog (research R7; data-model.md `duplicates.parquet`)
 
 ### Implementation for User Story 1
 
-- [ ] T016 [US1] Implement `src/lightroom_2_darktable/qualify.py`: missing-on-disk (path match of `LightroomImage.full_path` against local index), unknown-to-lightroom, companions (R8 rule), and combined duplicates table — members `source=local|nas`, each carrying `in_consolidated_catalog`, `collection_member`, `pick` from the CURRENT consolidated catalog only (FR-007; stale notebook flags forbidden)
-- [ ] T017 [US1] Implement `l2d scan` command in `src/lightroom_2_darktable/cli/__init__.py` (scanner + outputs; exit codes per contracts/cli.md)
-- [ ] T018 [US1] Implement `l2d qualify` command in `src/lightroom_2_darktable/cli/__init__.py` (catalog + index → four tables + summary)
-- [ ] T019 [US1] Add SC-001 reconciliation to the scan summary: indexed + excluded + error = scanned, plus unreadable-file error count (FR-012)
+- [x] T016 [US1] Implement `src/lightroom_2_darktable/qualify.py`: missing-on-disk (path match of `LightroomImage.full_path` against local index), unknown-to-lightroom, companions (R8 rule), and combined duplicates table — members `source=local|nas`, each carrying `in_consolidated_catalog`, `collection_member`, `pick` from the CURRENT consolidated catalog only (FR-007; stale notebook flags forbidden)
+- [x] T017 [US1] Implement `l2d scan` command in `src/lightroom_2_darktable/cli/__init__.py` (scanner + outputs; exit codes per contracts/cli.md)
+- [x] T018 [US1] Implement `l2d qualify` command in `src/lightroom_2_darktable/cli/__init__.py` (catalog + index → four tables + summary)
+- [x] T019 [US1] Add SC-001 reconciliation to the scan summary: indexed + excluded + error = scanned, plus unreadable-file error count (FR-012)
 
 **Checkpoint**: US1 fully functional — a complete missing/duplicate report for the local library, independently testable.
 
@@ -86,12 +86,12 @@ ______________________________________________________________________
 
 ### Tests for User Story 2 (write first, verify they fail)
 
-- [ ] T020 [P] [US2] Tests in `tests/lightroom_2_darktable/replication_test.py`: hash-only status assignment `replicated|missing-locally|not-relevant` (data-model.md `replication.status`), `matched_local_paths` recorded, `hint_path_matched` (data-model.md `replication.hint_path_matched`), discard-rule columns `excluded_dir_match`/`collection_member`/`pick` with null-propagation for no-local-copy rows (research R6; data-model.md `replication.expected_discarded`), and SC-003/SC-004 arithmetic on fixtures
+- [x] T020 [P] [US2] Tests in `tests/lightroom_2_darktable/replication_test.py`: hash-only status assignment `replicated|missing-locally|not-relevant` (data-model.md `replication.status`), `matched_local_paths` recorded, `hint_path_matched` (data-model.md `replication.hint_path_matched`), discard-rule columns `excluded_dir_match`/`collection_member`/`pick` with null-propagation for no-local-copy rows (research R6; data-model.md `replication.expected_discarded`), and SC-003/SC-004 arithmetic on fixtures
 
 ### Implementation for User Story 2
 
-- [ ] T021 [US2] Implement `src/lightroom_2_darktable/replication.py`: hash-only matching (paths never a matching key, FR-004), discard-rule columns computed per R6, derived `expected_discarded` and the separate "missing-locally but expected-discarded" summary count (FR-012)
-- [ ] T022 [US2] Implement `l2d replicate` command in `src/lightroom_2_darktable/cli/__init__.py` (nas index + local index → replication table + summary)
+- [x] T021 [US2] Implement `src/lightroom_2_darktable/replication.py`: hash-only matching (paths never a matching key, FR-004), discard-rule columns computed per R6, derived `expected_discarded` and the separate "missing-locally but expected-discarded" summary count (FR-012)
+- [x] T022 [US2] Implement `l2d replicate` command in `src/lightroom_2_darktable/cli/__init__.py` (nas index + local index → replication table + summary)
 
 **Checkpoint**: US1 and US2 both work independently; the replication scorecard is complete without ever contacting the nas.
 
@@ -105,13 +105,13 @@ ______________________________________________________________________
 
 ### Tests for User Story 3 (write first, verify they fail)
 
-- [ ] T023 [P] [US3] Stability test in `tests/lightroom_2_darktable/outputs_test.py` (extend): run the qualification twice on the fixture tree; outputs equivalent ignoring run timestamps (SC-005)
-- [ ] T024 [P] [US3] Tests for the remote indexer in `tests/lightroom_2_darktable/remote_test.py`: run `src/lightroom_2_darktable/remote/indexer.py` as a subprocess against the fixture tree; CSV output has `FileRecord`-shape columns; script imports stdlib only (constitution Principle V; research R12)
+- [x] T023 [P] [US3] Stability test in `tests/lightroom_2_darktable/outputs_test.py` (extend): run the qualification twice on the fixture tree; outputs equivalent ignoring run timestamps (SC-005)
+- [x] T024 [P] [US3] Tests for the remote indexer in `tests/lightroom_2_darktable/remote_test.py`: run `src/lightroom_2_darktable/remote/indexer.py` as a subprocess against the fixture tree; CSV output has `FileRecord`-shape columns; script imports stdlib only (constitution Principle V; research R12)
 
 ### Implementation for User Story 3
 
-- [ ] T025 [US3] Implement `src/lightroom_2_darktable/remote/indexer.py`: self-contained stdlib-only indexer (`os.walk`, `hashlib`, `csv`), Python 3.13+ compatible, emits CSV for repatriation (FR-013; research R12)
-- [ ] T026 [US3] Implement `l2d fetch-remote-index` in `src/lightroom_2_darktable/cli/__init__.py`: ship the indexer over SSH, execute ON the node, repatriate CSV, convert to parquet under the XDG data dir; never invoked by other commands (FR-013; constitution Principle V)
+- [x] T025 [US3] Implement `src/lightroom_2_darktable/remote/indexer.py`: self-contained stdlib-only indexer (`os.walk`, `hashlib`, `csv`), Python 3.13+ compatible, emits CSV for repatriation (FR-013; research R12)
+- [x] T026 [US3] Implement `l2d fetch-remote-index` in `src/lightroom_2_darktable/cli/__init__.py`: ship the indexer over SSH, execute ON the node, repatriate CSV, convert to parquet under the XDG data dir; never invoked by other commands (FR-013; constitution Principle V)
 
 **Checkpoint**: All three stories independently functional; the module replaces the notebooks.
 
@@ -122,7 +122,7 @@ ______________________________________________________________________
 **Purpose**: Prove the whole feature against the spec's success criteria.
 
 - [ ] T027 [P] Run the full `specs/001-qualify-image-libraries/quickstart.md` validation: fixture tests (\<1 min, SC-007), read-only proof on the real volume (SC-006), first real `l2d scan` + `l2d qualify` + `l2d replicate` run (SC-008), re-derivation check (SC-005)
-- [ ] T028 [P] Update `README.md` with `l2d` usage and the read-only/no-deletion guarantees
+- [x] T028 [P] Update `README.md` with `l2d` usage and the read-only/no-deletion guarantees
 - [ ] T029 Full gate pass: `make fmt`, `hatch run types:check`, `hatch test`, commit and merge via PR (branch protection: `block-ide-dirs` + `fmt` + `test`)
 
 ______________________________________________________________________
