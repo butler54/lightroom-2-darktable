@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import os
 import pathlib
+import sys
 
 import pandas as pd
 import ray
@@ -36,6 +37,9 @@ COLUMNS = [
 ]
 
 _HASH_CHUNK = 1024 * 1024
+# ray.wait batch size and progress-report cadence (every ~10k files).
+_RAY_WAIT_BATCH = 1000
+_PROGRESS_EVERY = 10000
 
 
 def _hash_file(path: str) -> tuple[str, str | None, str | None]:
@@ -125,7 +129,21 @@ def scan_volume(root: pathlib.Path) -> pd.DataFrame:
     if hash_targets:
         ray.init(ignore_reinit_error=True, include_dashboard=False, log_to_driver=False)
         refs = [_hash_remote.remote(p) for p in hash_targets]
-        results: list[tuple[str, str | None, str | None]] = ray.get(refs)
+        results: list[tuple[str, str | None, str | None]] = []
+        pending = list(refs)
+        total = len(pending)
+        while pending:
+            ready, pending = ray.wait(
+                pending, num_returns=min(_RAY_WAIT_BATCH, len(pending))
+            )
+            results.extend(ray.get(ready))
+            # Progress on stderr: a multi-hour volume scan must be auditable.
+            # print() rather than rich: this runs inside ray-adjacent driver
+            # code where a bare stderr write is the least machinery.
+            if len(results) % _PROGRESS_EVERY < _RAY_WAIT_BATCH or not pending:
+                sys.stderr.write(
+                    f"l2d: hashed {len(results)}/{total} files\n"
+                )
     else:
         results = []
 
