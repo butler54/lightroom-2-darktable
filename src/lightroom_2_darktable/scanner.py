@@ -138,4 +138,6 @@ def scan_volume(root: pathlib.Path) -> pd.DataFrame:
         else:
             record["readable"] = False
             record["error"] = error
+    # Deterministic order so re-runs produce equivalent tables (SC-005).
+    records.sort(key=lambda record: str(record["path"]))
     return pd.DataFrame.from_records(records, columns=COLUMNS)

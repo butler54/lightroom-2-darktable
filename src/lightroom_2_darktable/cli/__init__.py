@@ -10,6 +10,7 @@ XDG data dir; the nas is never contacted by default.
 from __future__ import annotations
 
 import pathlib
+import subprocess
 
 import pandas as pd
 import typer
@@ -178,6 +179,61 @@ def replicate(
     )
     outputs.write_summary(summary, run)
     console.out.print(summary)
+
+
+@app.command()
+def fetch_remote_index(
+    host: str = "chris@donnager-linux.story-beta.ts.net",
+    root: str = "/mnt/photos",
+    output_dir: pathlib.Path | None = None,
+) -> None:
+    """Collect a fresh index by running the indexer ON the node (FR-013).
+
+    Ships the stdlib-only indexer over SSH, executes it on the node with
+    its own Python, and repatriates only the resulting CSV (constitution
+    Principle V). Never invoked by other commands; a first run of any
+    analysis does NOT need this.
+    """
+    indexer_local = pathlib.Path(__file__).parent / "remote" / "indexer.py"
+    run = outputs.new_run_dir(output_dir)
+    # These /tmp paths live on the REMOTE node, not locally (S108 false
+    # positive); the run-scoped names avoid collisions.
+    remote_script = f"/tmp/l2d-indexer-{run.name}.py"  # noqa: S108
+    remote_csv = f"/tmp/l2d-index-{run.name}.csv"  # noqa: S108
+    local_csv = run / "remote-index.csv"
+
+    def run_ssh(args: list[str], desc: str) -> None:
+        proc = subprocess.run(args, capture_output=True, text=True, check=False)
+        if proc.returncode != 0 or "Traceback" in proc.stderr:
+            console.err.print(f"[red]{desc} failed:[/red] {proc.stderr.strip()}")
+            raise typer.Exit(code=2)
+
+    console.out.print(f"shipping indexer to {host}...")
+    run_ssh(
+        ["scp", "-q", indexer_local.as_posix(), f"{host}:{remote_script}"],
+        "scp indexer",
+    )
+    console.out.print(f"running indexer on {host} against {root}...")
+    run_ssh(
+        ["ssh", host, "python3", remote_script, root, remote_csv],
+        "remote indexing",
+    )
+    console.out.print("repatriating index...")
+    run_ssh(
+        ["scp", "-q", f"{host}:{remote_csv}", local_csv.as_posix()],
+        "scp index back",
+    )
+    run_ssh(["ssh", host, "rm", remote_script, remote_csv], "remote cleanup")
+
+    frame = nas_index.load_nas_index(local_csv)
+    table_path = outputs.write_table(frame, "remote_index", run)
+    outputs.write_manifest(
+        run,
+        inputs={"host": host, "root": root},
+        row_counts={"remote_index": len(frame)},
+        error_count=0,
+    )
+    console.out.print(f"remote index: {table_path} ({len(frame)} entries)")
 
 
 def main() -> None:

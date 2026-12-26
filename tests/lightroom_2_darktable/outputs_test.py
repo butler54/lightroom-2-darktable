@@ -8,7 +8,7 @@ import pathlib
 
 import pandas as pd
 
-from lightroom_2_darktable import outputs
+from lightroom_2_darktable import catalog, outputs, qualify, scanner
 
 
 def test_run_dir_is_under_data_home(tmp_path: pathlib.Path) -> None:
@@ -43,3 +43,23 @@ def test_manifest_records_provenance(tmp_path: pathlib.Path) -> None:
     assert data["row_counts"]["missing_on_disk"] == 3
     assert data["error_count"] == 1
     assert "timestamp" in data
+
+
+def test_qualification_outputs_stable(tree, lrcat) -> None:
+    """SC-005: two full runs produce equivalent tables (ignoring timestamps)."""
+
+    run_a = outputs.new_run_dir(tree.parent / "out-a")
+    run_b = outputs.new_run_dir(tree.parent / "out-b")
+    for run in (run_a, run_b):
+        index = scanner.scan_volume(tree)
+        outputs.write_table(index, "file_index", run)
+        images = catalog.load_images(lrcat)
+        outputs.write_table(qualify.missing_on_disk(images, index), "missing_on_disk", run)
+        outputs.write_table(
+            qualify.unknown_to_lightroom(images, index), "unknown_to_lightroom", run
+        )
+
+    for name in ("file_index", "missing_on_disk", "unknown_to_lightroom"):
+        frame_a = pd.read_parquet(run_a / f"{name}.parquet")
+        frame_b = pd.read_parquet(run_b / f"{name}.parquet")
+        pd.testing.assert_frame_equal(frame_a, frame_b)
