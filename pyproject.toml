@@ -69,6 +69,10 @@ exclude_lines = [
   "if TYPE_CHECKING:",
 ]
 
+[tool.ruff]
+# shortcut: .specify is vendored Spec Kit scaffolding, not project source; hatch fmt lint rules do not apply
+extend-exclude = [".specify"]
+
 [tool.ruff.lint]
 preview = true
 
