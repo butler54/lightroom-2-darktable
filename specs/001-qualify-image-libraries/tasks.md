@@ -121,7 +121,7 @@ ______________________________________________________________________
 
 **Purpose**: Prove the whole feature against the spec's success criteria.
 
-- [ ] T027 [P] Run the full `specs/001-qualify-image-libraries/quickstart.md` validation: fixture tests (\<1 min, SC-007), read-only proof on the real volume (SC-006), first real `l2d scan` + `l2d qualify` + `l2d replicate` run (SC-008), re-derivation check (SC-005)
+- [x] T027 [P] Run the full `specs/001-qualify-image-libraries/quickstart.md` validation: fixture tests (\<1 min, SC-007), read-only proof on the real volume (SC-006), first real `l2d scan` + `l2d qualify` + `l2d replicate` run (SC-008), re-derivation check (SC-005)
 - [x] T028 [P] Update `README.md` with `l2d` usage and the read-only/no-deletion guarantees
 - [x] T029 Full gate pass: `make fmt`, `hatch run types:check`, `hatch test`, commit and merge via PR (branch protection: `block-ide-dirs` + `fmt` + `test`)
 

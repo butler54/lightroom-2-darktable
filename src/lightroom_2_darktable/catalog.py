@@ -29,7 +29,7 @@ SELECT
 FROM Adobe_images i
 JOIN AgLibraryFile f        ON i.rootFile = f.id_local
 JOIN AgLibraryFolder fo     ON f.folder = fo.id_local
-JOIN AgLibraryRootFolder rf ON f.rootFolder = rf.id_local
+JOIN AgLibraryRootFolder rf ON fo.rootFolder = rf.id_local
 """
 
 COLLECTION_QUERY = "SELECT image, collection FROM AgLibraryCollectionImage"

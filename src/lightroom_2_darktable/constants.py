@@ -54,6 +54,12 @@ PATH_MAPPINGS = {
 }
 
 
+# Exclusion prefixes in every known path space: the notebook's original
+# /mnt/photos view plus their display-hint (local) translations, so both
+# old donnager-era indexes and fresh nas-local indexes match.
+# (Defined after display_hint below.)
+
+
 def classify_extension(extension: str) -> str:
     """Classify a lowercased file extension into the notebook taxonomy.
 
@@ -96,11 +102,29 @@ def display_hint(path: str) -> str | None:
 def excluded_dir_match(path: str) -> bool:
     """Check whether a path falls under a notebook excluded directory.
 
+    Matches the raw path OR its display-hint translation, because excluded
+    directories are recorded in the notebook's ``/mnt/photos`` view while
+    fresh node-gathered indexes use nas-local ``/srv/...`` paths that only
+    align after translation.
+
     Args:
-        path: Original path as seen at the source node.
+        path: Path as seen at the source node.
 
     Returns:
         True when any excluded-directory prefix matches (a discard-rule
         flag only; it MUST NOT be used as a scan filter — FR-001).
     """
-    return any(path.startswith(d.rstrip("/") + "/") for d in EXCLUDED_DIRS)
+    hint = display_hint(path) or path
+    candidates = (path, hint)
+    return any(
+        candidate.startswith(prefix)
+        for candidate in candidates
+        for prefix in EXCLUDED_PREFIXES
+    )
+
+# Exclusion prefixes in every known path space (must follow display_hint).
+EXCLUDED_PREFIXES = frozenset(
+    d.rstrip("/") + "/"
+    for d in list(EXCLUDED_DIRS)
+    + [hint for hint in map(display_hint, EXCLUDED_DIRS) if hint is not None]
+)

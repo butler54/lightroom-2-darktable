@@ -53,6 +53,10 @@ def test_display_hint_unmappable() -> None:
 def test_excluded_dir_match() -> None:
     assert constants.excluded_dir_match("/mnt/photos/bron-old/x.jpg")
     assert constants.excluded_dir_match("/mnt/photos/new-lighroom/2024/2024-03-16/y.jpg")
+    # fresh nas-local paths match via their hint translation
+    assert constants.excluded_dir_match(
+        "/srv/dev-disk-by-uuid-b2ba6950-2f88-441c-b297-959b469c8b9c/photos/bron-old/x.jpg"
+    )
 
 
 def test_excluded_dir_no_match() -> None:

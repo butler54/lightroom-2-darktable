@@ -82,11 +82,11 @@ def lrcat(tree: pathlib.Path, tmp_path: pathlib.Path) -> pathlib.Path:
         [(1, 1, "2020/")],
     )
     conn.executemany(
-        "INSERT INTO AgLibraryFile (id_local, folder, rootFolder, idx_filename) VALUES (?, ?, ?, ?)",
+        "INSERT INTO AgLibraryFile (id_local, folder, idx_filename) VALUES (?, ?, ?)",
         [
-            (1, 1, 1, "img_a.jpg"),
-            (2, 1, 1, "img_b.jpg"),
-            (3, 1, 1, "img_missing.jpg"),
+            (1, 1, "img_a.jpg"),
+            (2, 1, "img_b.jpg"),
+            (3, 1, "img_missing.jpg"),
         ],
     )
     conn.executemany(
