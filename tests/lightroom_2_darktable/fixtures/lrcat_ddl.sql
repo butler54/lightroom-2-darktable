@@ -17,7 +17,6 @@ CREATE TABLE AgLibraryFolder (
 CREATE TABLE AgLibraryFile (
     id_local INTEGER PRIMARY KEY,
     folder INTEGER NOT NULL,
-    rootFolder INTEGER NOT NULL,
     idx_filename TEXT NOT NULL
 );
 
