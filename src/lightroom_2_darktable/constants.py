@@ -49,6 +49,8 @@ EXCLUDED_DIRS = (
 PATH_MAPPINGS = {
     "/mnt/photos": "/Volumes/photos-new",
     "/home/chris/Pictures": "/Volumes/photos-new/new-lighroom",
+    # nas-local view of the same share (fresh index gathered on the node)
+    "/srv/dev-disk-by-uuid-b2ba6950-2f88-441c-b297-959b469c8b9c/photos": "/Volumes/photos-new",
 }
 
 
