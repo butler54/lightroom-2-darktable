@@ -23,7 +23,30 @@ runner = CliRunner()
 def _fake_index(tmp_path: pathlib.Path) -> pathlib.Path:
     run = outputs_mod.new_run_dir(tmp_path)
     path = run / "file_index.parquet"
-    pd.DataFrame({"path": [], "sha256": []}).to_parquet(path)
+    pd.DataFrame(
+        {
+            "path": [],
+            "sha256": [],
+            "extension": [],
+            "extension_class": [],
+        }
+    ).to_parquet(path)
+    return path
+
+
+def _wrong_shape_parquet(tmp_path: pathlib.Path, columns: list[str]) -> pathlib.Path:
+    """A schema-valid parquet missing required FileRecord columns (T045).
+
+    Args:
+        tmp_path: Directory to write into.
+        columns: The columns the malformed parquet carries.
+
+    Returns:
+        Path of the written parquet file.
+    """
+    run = outputs_mod.new_run_dir(tmp_path)
+    path = run / "wrong-shape.parquet"
+    pd.DataFrame({column: [] for column in columns}).to_parquet(path)
     return path
 
 
@@ -230,3 +253,71 @@ def test_scan_unreadable_file_exits_3_after_outputs(tree, tmp_path: pathlib.Path
     assert (run / "summary.txt").exists()
     manifest = json.loads((run / "manifest.json").read_text())
     assert manifest["error_count"] == 1
+
+
+def test_qualify_wrong_shape_index_exits_2(tmp_path: pathlib.Path, lrcat: pathlib.Path) -> None:
+    """T045: a parquet missing required columns exits 2, not a KeyError."""
+    index = _wrong_shape_parquet(tmp_path, ["path"])
+    nas = tmp_path / "nas.csv"
+    nas.write_text(",paths,extensions,file_name,directory,sha\n")
+    result = runner.invoke(
+        cli.app,
+        [
+            "qualify",
+            "--index",
+            str(index),
+            "--catalog-path",
+            str(lrcat),
+            "--nas-index-path",
+            str(nas),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2
+
+
+def test_replicate_wrong_shape_index_exits_2(tmp_path: pathlib.Path, lrcat: pathlib.Path) -> None:
+    """T045: same boundary for replicate (needs sha256 among others)."""
+    index = _wrong_shape_parquet(tmp_path, ["path", "extension"])
+    nas = tmp_path / "nas.csv"
+    nas.write_text(",paths,extensions,file_name,directory,sha\n")
+    result = runner.invoke(
+        cli.app,
+        [
+            "replicate",
+            "--index",
+            str(index),
+            "--catalog-path",
+            str(lrcat),
+            "--nas-index-path",
+            str(nas),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2
+
+
+def test_qualify_wrong_shape_nas_parquet_exits_2(
+    tmp_path: pathlib.Path, lrcat: pathlib.Path
+) -> None:
+    """T045: the nas parquet branch enforces the relevant_files schema."""
+    index = _fake_index(tmp_path)
+    nas = tmp_path / "nas.parquet"
+    pd.DataFrame({"paths": [], "sha": []}).to_parquet(nas)
+    result = runner.invoke(
+        cli.app,
+        [
+            "qualify",
+            "--index",
+            str(index),
+            "--catalog-path",
+            str(lrcat),
+            "--nas-index-path",
+            str(nas),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2

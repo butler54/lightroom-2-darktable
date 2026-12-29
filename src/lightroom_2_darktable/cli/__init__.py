@@ -34,6 +34,32 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
+# Minimum FileRecord columns the qualification/replication paths dereference
+# (data-model.md FileRecord); wrong-shape parquet inputs exit 2 (T045).
+_REQUIRED_INDEX_COLUMNS = ("path", "sha256", "extension", "extension_class")
+
+
+def _require_index_columns(
+    frame: pd.DataFrame, index_path: pathlib.Path
+) -> None:
+    """Exit 2 when a local index parquet lacks required columns (T045).
+
+    Args:
+        frame: The freshly read local index.
+        index_path: Its path, for the error message.
+
+    Raises:
+        typer.Exit: Exit code 2 with a clear message.
+    """
+    missing = [
+        column for column in _REQUIRED_INDEX_COLUMNS if column not in frame.columns
+    ]
+    if missing:
+        console.err.print(
+            f"[red]index {index_path} is missing required columns: {missing}[/red]"
+        )
+        raise typer.Exit(code=2)
+
 
 @app.command()
 def scan(
@@ -110,6 +136,7 @@ def qualify(
     except (OSError, ValueError) as exc:
         console.err.print(f"[red]cannot read index {index_path}: {exc}[/red]")
         raise typer.Exit(code=2) from exc
+    _require_index_columns(local_index, index_path)
     try:
         images = catalog.load_images(catalog_path)
     except (sqlite3.DatabaseError, pd.errors.DatabaseError) as exc:
@@ -178,6 +205,7 @@ def replicate(
     except (OSError, ValueError) as exc:
         console.err.print(f"[red]cannot read index {index_path}: {exc}[/red]")
         raise typer.Exit(code=2) from exc
+    _require_index_columns(local_index, index_path)
 
     try:
         images = catalog.load_images(catalog_path)
