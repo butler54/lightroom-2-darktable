@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the XDG output writer (tasks.md T005)."""
 
+import datetime
 import json
 import pathlib
 
@@ -103,11 +104,40 @@ def test_find_latest_table_skips_runs_without_table(tmp_path: pathlib.Path) -> N
 
 
 def test_new_run_dir_same_second_unique(tmp_path: pathlib.Path) -> None:
-    """T048: back-to-back calls never collapse into one run directory."""
-    first = outputs.new_run_dir(tmp_path)
-    second = outputs.new_run_dir(tmp_path)
-    assert first != second
+    """T048: same-timestamp calls never collapse into one run directory."""
+    frozen = datetime.datetime(2026, 12, 29, 4, 30, 15, 123456, tzinfo=datetime.UTC)
+    first = outputs.new_run_dir(tmp_path, now=frozen)
+    second = outputs.new_run_dir(tmp_path, now=frozen)
+    stamp = frozen.strftime("%Y%m%dT%H%M%S%fZ")
+    assert first.name == stamp
+    assert second.name == f"{stamp}-1"
     assert first.exists()
     assert second.exists()
-    # lexicographic ordering for find_latest_table still holds
-    assert str(second) > str(first)
+
+
+def test_new_run_dir_collision_beyond_nine(tmp_path: pathlib.Path) -> None:
+    """T048: >9 same-timestamp collisions still yield fresh, ordered dirs."""
+    frozen = datetime.datetime(2026, 12, 29, 4, 30, 15, tzinfo=datetime.UTC)
+    run_dirs = [outputs.new_run_dir(tmp_path, now=frozen) for _ in range(12)]
+    names = [run.name for run in run_dirs]
+    assert len(set(names)) == 12
+    assert names[-1] == f"{frozen.strftime('%Y%m%dT%H%M%S%fZ')}-11"
+    # suffix ordering must be numeric (-11 > -9), not lexicographic
+    frame = pd.DataFrame({"path": [], "sha256": []})
+    outputs.write_table(frame, "file_index", run_dirs[0])
+    outputs.write_table(frame, "file_index", run_dirs[-1])
+    found = outputs.find_latest_table("file_index", tmp_path)
+    assert found is not None
+    assert found.parent == run_dirs[-1]
+
+
+def test_find_latest_table_mixed_legacy_and_new_names(tmp_path: pathlib.Path) -> None:
+    """T048/T044: legacy `...SSZ` and microsecond names order by time."""
+    frame = pd.DataFrame({"path": [], "sha256": []})
+    legacy = _make_run(tmp_path, "20260101T000000Z")
+    outputs.write_table(frame, "file_index", legacy)
+    new = _make_run(tmp_path, "20260101T000000123456Z")
+    outputs.write_table(frame, "file_index", new)
+    found = outputs.find_latest_table("file_index", tmp_path)
+    assert found is not None
+    assert found.parent == new

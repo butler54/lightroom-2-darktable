@@ -63,9 +63,11 @@ l2d replicate [--nas-index-path PATH] [--index PATH] [--catalog-path PATH] [--ou
 - Loads the nas index (`relevant_files.csv` or `relevant.parquet`) —
   reuses existing hashes, never contacts the NAS (FR-013/FR-015).
 - Produces `replication.parquet` (statuses, matched local paths,
-  discard-rule columns, unmappable-path flag) + `summary.txt` with the
-  SC-004 arithmetic, the derived "missing-locally but expected-discarded"
-  count (FR-012), and the unmappable-path count.
+  discard-rule columns, unmappable-path flag, unreadable-at-source
+  flag) + `summary.txt` with the SC-004 arithmetic, the derived
+  "missing-locally but expected-discarded" count (FR-012), the
+  unmappable-path count, and the unreadable-at-source
+  (`unhashed-source`) count (T047).
 - A missing catalog is a bad input (exit 2) — never a silent degradation
   to an all-null scorecard (T033).
 

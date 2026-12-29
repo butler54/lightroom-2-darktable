@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 import json
 import pathlib
+import re
 from typing import TYPE_CHECKING, Any
 
 import platformdirs
@@ -18,31 +19,61 @@ if TYPE_CHECKING:
     import pandas as pd
 
 
-def new_run_dir(base: pathlib.Path | None = None) -> pathlib.Path:
+_RUN_NAME = re.compile(r"^(\d{8}T\d{6})(\d{6})?Z(?:-(\d+))?$")
+
+
+def _run_sort_key(name: str) -> tuple[datetime.datetime, int]:
+    """Order run-dir names by creation time (timestamp, then collision suffix).
+
+    Tolerates legacy second-resolution ``...SSZ`` names, which sort after
+    the newer microsecond ``...SSffffffZ`` names under plain string
+    ordering and would otherwise shadow them in ``find_latest_table``.
+    Non-matching names sort oldest.
+    """
+    match = _RUN_NAME.match(name)
+    if match is None:
+        return (datetime.datetime.min.replace(tzinfo=datetime.UTC), -1)
+    stamp = datetime.datetime.strptime(match.group(1), "%Y%m%dT%H%M%S").replace(
+        tzinfo=datetime.UTC, microsecond=int(match.group(2) or 0)
+    )
+    return (stamp, int(match.group(3) or 0))
+
+
+def new_run_dir(
+    base: pathlib.Path | None = None, *, now: datetime.datetime | None = None
+) -> pathlib.Path:
     """Create and return a fresh timestamped run directory.
 
     Args:
         base: Output root. Defaults to the application's XDG data dir
             (``platformdirs.user_data_dir("lightroom_2_darktable")``).
+        now: Timestamp to name the run after; defaults to the current
+            UTC time. Tests inject a fixed value to force collisions.
 
     Returns:
         The created ``runs/<UTC-timestamp>`` directory (FR-010). Names use
         microsecond resolution so back-to-back commands never collapse
         into one run dir (T048), and a counter suffix guards the
-        pathological same-microsecond case — both preserve the
-        lexicographic ordering ``find_latest_table`` relies on.
+        pathological same-microsecond case — creation is atomic
+        (``mkdir()`` first, advancing the suffix on ``FileExistsError``;
+        no check-then-create race). ``find_latest_table`` orders run
+        names — including legacy second-resolution ones — by creation
+        time rather than raw string order.
     """
     root = base or pathlib.Path(platformdirs.user_data_dir("lightroom_2_darktable"))
     runs = root / "runs"
     runs.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    stamp = (now or datetime.datetime.now(datetime.UTC)).strftime("%Y%m%dT%H%M%S%fZ")
     run = runs / stamp
     counter = 1
-    while run.exists():
-        run = runs / f"{stamp}-{counter}"
-        counter += 1
-    run.mkdir()
-    return run
+    while True:
+        try:
+            run.mkdir()
+        except FileExistsError:
+            run = runs / f"{stamp}-{counter}"
+            counter += 1
+            continue
+        return run
 
 
 def write_table(frame: pd.DataFrame, name: str, run: pathlib.Path) -> pathlib.Path:
@@ -99,13 +130,18 @@ def find_latest_table(name: str, base: pathlib.Path | None = None) -> pathlib.Pa
         base: Output root; defaults to the XDG data dir.
 
     Returns:
-        Path of the newest matching table across runs, or None.
+        Path of the newest matching table across runs, or None. Runs are
+        ordered by creation time (parsed from the directory name), so
+        legacy second-resolution ``...SSZ`` names order correctly against
+        newer microsecond names and against suffixed collisions (T048).
     """
     root = base or pathlib.Path(platformdirs.user_data_dir("lightroom_2_darktable"))
     runs_root = root / "runs"
     if not runs_root.exists():
         return None
-    for run in sorted(runs_root.iterdir(), reverse=True):
+    for run in sorted(
+        runs_root.iterdir(), key=lambda path: _run_sort_key(path.name), reverse=True
+    ):
         candidate = run / f"{name}.parquet"
         if candidate.exists():
             return candidate

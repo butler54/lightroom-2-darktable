@@ -66,11 +66,14 @@ def replication(
 
     Returns:
         One row per nas entry (SC-003): ``nas_path``, ``sha256``,
-        ``display_hint_path``, ``extension``, ``extension_class``,
+        ``display_hint_path``, ``unmappable_path`` (nas path matched no
+        PathMapping root, T031), ``extension``, ``extension_class``,
         ``status`` (``replicated`` | ``missing-locally`` |
-        ``not-relevant``), ``matched_local_paths``, ``hint_path_matched``,
-        ``excluded_dir_match``, ``collection_member``, ``pick``,
-        ``expected_discarded`` (data-model.md replication).
+        ``not-relevant``), ``unhashed_source`` (sha missing — file was
+        unreadable at the source node, T047), ``matched_local_paths``,
+        ``hint_path_matched``, ``excluded_dir_match``,
+        ``collection_member``, ``pick``, ``expected_discarded``
+        (data-model.md replication).
     """
     local_paths_by_sha: dict[str, list[str]] = {}
     for row in local_index[local_index["sha256"].notna()].to_dict("records"):
@@ -160,7 +163,11 @@ def summarize(frame: pd.DataFrame) -> dict[str, int]:
 
     Returns:
         Counts per status plus ``expected-discarded-missing`` — the
-        missing-locally rows matching the notebook discard rules (FR-012).
+        missing-locally rows matching the notebook discard rules
+        (FR-012) — ``unmappable-paths`` (nas paths matching no
+        PathMapping root) and ``unhashed-source`` (rows whose sha was
+        missing because the file was unreadable at the source node,
+        T047).
     """
     counts = frame["status"].value_counts().to_dict()
     discarded_missing = int(
