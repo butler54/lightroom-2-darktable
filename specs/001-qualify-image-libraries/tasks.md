@@ -199,3 +199,14 @@ ______________________________________________________________________
 - Every task commits through the PR flow (branch protection requires it; the speckit git extension auto-commits after phases).
 - Never cut: read-only access to sources, error handling for unreadable files, the human-only deletion guarantee, test-first ordering.
 - `lightroom-darktable-donnager-development/` data is consumed via `constants.py` paths — do not merge it into `src/`.
+
+______________________________________________________________________
+
+## Phase 7: Convergence
+
+**Purpose**: Close the remaining gaps between the spec, plan, and tasks and the current implementation (appended by `/speckit.converge`; existing tasks untouched).
+
+- [ ] T030 Harden `src/lightroom_2_darktable/scanner.py` for unreadable files per spec Edge Cases ("a file is unreadable … MUST record the file with an `error` status and continue") and SC-001 (indexed + excluded + error = scanned): wrap the per-file `full.stat()` in try/except so a dangling symlink or a file that vanishes mid-scan is recorded with `readable=False` + `error` instead of crashing the whole scan, and pass `onerror` to `os.walk` so an unreadable subdirectory is recorded/counted (and surfaced in the scan summary error count) rather than silently skipped (partial)
+- [ ] T031 List unmappable nas rows in the run summary per spec Edge Cases (nas index paths with an unknown root) and research R9 ("unmappable roots … are counted in the summary"): carry `unmappable_path` through to `replication.parquet` and count/list unmappable rows in the `l2d replicate` summary (and any summary that prints nas rows), so un-normalizable paths appear "rather than silently dropped" (partial)
+- [ ] T032 Record the tool version in `manifest.json` per data-model.md QualificationTable (manifest: "tool version, UTC timestamp, input paths, row counts per table, error count") and research R4 (manifest recording tool version, input paths, and row counts): add a `tool_version` field (from `__about__.__version__`) in `outputs.write_manifest` and assert it in `tests/lightroom_2_darktable/outputs_test.py::test_manifest_records_provenance` (partial)
+- [ ] T033 Align CLI error paths with contracts/cli.md ("Exit codes: 0 success; 2 bad/missing input (unmounted volume, missing catalog)"): in `l2d qualify`, catch missing/unreadable catalog, nas index, and index parquet and exit 2 with a clear message instead of an unhandled traceback (exit 1); in `l2d replicate`, fail with exit 2 when the consolidated catalog is missing instead of silently degrading to an all-null Lightroom-context scorecard (partial)
