@@ -34,9 +34,18 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-# Minimum FileRecord columns the qualification/replication paths dereference
-# (data-model.md FileRecord); wrong-shape parquet inputs exit 2 (T045).
-_REQUIRED_INDEX_COLUMNS = ("path", "sha256", "extension", "extension_class")
+# Minimum FileRecord columns the qualification/replication paths
+# dereference (data-model.md FileRecord); wrong-shape parquet inputs exit 2
+# (T045). `source` and `display_hint_path` are required because
+# qual.duplicates selects them (T046).
+_REQUIRED_INDEX_COLUMNS = (
+    "path",
+    "sha256",
+    "extension",
+    "extension_class",
+    "source",
+    "display_hint_path",
+)
 
 
 def _require_index_columns(

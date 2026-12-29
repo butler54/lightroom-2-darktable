@@ -29,6 +29,8 @@ def _fake_index(tmp_path: pathlib.Path) -> pathlib.Path:
             "sha256": [],
             "extension": [],
             "extension_class": [],
+            "source": [],
+            "display_hint_path": [],
         }
     ).to_parquet(path)
     return path
@@ -275,6 +277,34 @@ def test_qualify_wrong_shape_index_exits_2(tmp_path: pathlib.Path, lrcat: pathli
         ],
     )
     assert result.exit_code == 2
+
+
+def test_qualify_four_column_index_still_exits_2(
+    tmp_path: pathlib.Path, lrcat: pathlib.Path
+) -> None:
+    """T046: the four T045-validated columns are not enough — duplicates
+    also dereferences source and display_hint_path."""
+    index = _wrong_shape_parquet(
+        tmp_path, ["path", "sha256", "extension", "extension_class"]
+    )
+    nas = tmp_path / "nas.csv"
+    nas.write_text(",paths,extensions,file_name,directory,sha\n")
+    result = runner.invoke(
+        cli.app,
+        [
+            "qualify",
+            "--index",
+            str(index),
+            "--catalog-path",
+            str(lrcat),
+            "--nas-index-path",
+            str(nas),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2
+    assert "source" in result.output
 
 
 def test_replicate_wrong_shape_index_exits_2(tmp_path: pathlib.Path, lrcat: pathlib.Path) -> None:
