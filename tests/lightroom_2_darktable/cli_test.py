@@ -95,3 +95,43 @@ def test_replicate_missing_catalog_exits_2(tmp_path: pathlib.Path) -> None:
         ],
     )
     assert result.exit_code == 2
+
+
+def test_qualify_corrupt_index_exits_2(tmp_path: pathlib.Path, lrcat: pathlib.Path) -> None:
+    # T037: a corrupt-but-present parquet index exits 2 with a clear
+    # message, not a raw pyarrow traceback (exit 1).
+    corrupt = tmp_path / "corrupt.parquet"
+    corrupt.write_text("this is not a parquet file")
+    result = runner.invoke(
+        cli.app,
+        [
+            "qualify",
+            "--index",
+            str(corrupt),
+            "--catalog-path",
+            str(lrcat),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2
+
+
+def test_qualify_corrupt_catalog_exits_2(tmp_path: pathlib.Path) -> None:
+    # T037: a corrupt-but-present catalog exits 2, not a sqlite traceback.
+    index = _fake_index(tmp_path)
+    corrupt = tmp_path / "corrupt.lrcat"
+    corrupt.write_text("this is not a sqlite database")
+    result = runner.invoke(
+        cli.app,
+        [
+            "qualify",
+            "--index",
+            str(index),
+            "--catalog-path",
+            str(corrupt),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2
