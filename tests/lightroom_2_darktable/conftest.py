@@ -10,6 +10,7 @@ import pathlib
 import shutil
 import sqlite3
 
+import pandas as pd
 import pytest
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
@@ -39,6 +40,23 @@ def tree(tmp_path: pathlib.Path) -> pathlib.Path:
     dest = tmp_path / "tree"
     shutil.copytree(TREE, dest)
     return dest
+
+
+@pytest.fixture
+def schema_valid_index(tmp_path: pathlib.Path) -> pathlib.Path:
+    """Write an empty local index with all required FileRecord columns.
+
+    Returns:
+        Path to the schema-valid parquet index.
+    """
+    path = tmp_path / "schema-valid-index.parquet"
+    pd.DataFrame({
+        "path": [],
+        "sha256": [],
+        "extension": [],
+        "extension_class": [],
+    }).to_parquet(path)
+    return path
 
 
 @pytest.fixture
