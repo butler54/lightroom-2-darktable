@@ -8,6 +8,7 @@ import json
 import pathlib
 
 import pandas as pd
+import pytest
 
 from lightroom_2_darktable import catalog, outputs, qualify, scanner
 from lightroom_2_darktable.__about__ import __version__
@@ -103,7 +104,7 @@ def test_find_latest_table_skips_runs_without_table(tmp_path: pathlib.Path) -> N
     assert found.parent == with_table
 
 
-def test_new_run_dir_same_second_unique(tmp_path: pathlib.Path) -> None:
+def test_new_run_dir_same_timestamp_unique(tmp_path: pathlib.Path) -> None:
     """T048: same-timestamp calls never collapse into one run directory."""
     frozen = datetime.datetime(2026, 12, 29, 4, 30, 15, 123456, tzinfo=datetime.UTC)
     first = outputs.new_run_dir(tmp_path, now=frozen)
@@ -113,6 +114,31 @@ def test_new_run_dir_same_second_unique(tmp_path: pathlib.Path) -> None:
     assert second.name == f"{stamp}-1"
     assert first.exists()
     assert second.exists()
+
+
+def test_new_run_dir_retries_after_competing_creator(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T048: a competing creator's FileExistsError advances the suffix."""
+    frozen = datetime.datetime(2026, 12, 29, 4, 30, 15, 123456, tzinfo=datetime.UTC)
+    stamp = frozen.strftime("%Y%m%dT%H%M%S%fZ")
+    target = tmp_path / "runs" / stamp
+    real_mkdir = pathlib.Path.mkdir
+    competed = False
+
+    def competing_mkdir(self: pathlib.Path, *args, **kwargs) -> None:
+        nonlocal competed
+        if self == target and not competed:
+            competed = True
+            real_mkdir(self, *args, **kwargs)
+            raise FileExistsError(self)
+        real_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "mkdir", competing_mkdir)
+    run = outputs.new_run_dir(tmp_path, now=frozen)
+    assert run.name == f"{stamp}-1"
+    assert run.is_dir()
+    assert target.is_dir()
 
 
 def test_new_run_dir_collision_beyond_nine(tmp_path: pathlib.Path) -> None:
@@ -138,6 +164,20 @@ def test_find_latest_table_mixed_legacy_and_new_names(tmp_path: pathlib.Path) ->
     legacy = _make_run(tmp_path, "20260101T000000Z")
     outputs.write_table(frame, "file_index", legacy)
     new = _make_run(tmp_path, "20260101T000000123456Z")
+    outputs.write_table(frame, "file_index", new)
+    found = outputs.find_latest_table("file_index", tmp_path)
+    assert found is not None
+    assert found.parent == new
+
+
+def test_find_latest_table_zero_microsecond_beats_legacy(
+    tmp_path: pathlib.Path,
+) -> None:
+    """T048: an explicit zero-fraction microsecond name outranks legacy."""
+    frame = pd.DataFrame({"path": [], "sha256": []})
+    legacy = _make_run(tmp_path, "20260101T000000Z")
+    outputs.write_table(frame, "file_index", legacy)
+    new = _make_run(tmp_path, "20260101T000000000000Z")
     outputs.write_table(frame, "file_index", new)
     found = outputs.find_latest_table("file_index", tmp_path)
     assert found is not None

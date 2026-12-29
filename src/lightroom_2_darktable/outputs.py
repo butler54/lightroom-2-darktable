@@ -22,12 +22,15 @@ if TYPE_CHECKING:
 _RUN_NAME = re.compile(r"^(\d{8}T\d{6})(\d{6})?Z(?:-(\d+))?$")
 
 
-def _run_sort_key(name: str) -> tuple[datetime.datetime, int]:
+def _run_sort_key(name: str) -> tuple[datetime.datetime, int, int]:
     """Order run-dir names by creation time (timestamp, then collision suffix).
 
     Tolerates legacy second-resolution ``...SSZ`` names, which sort after
     the newer microsecond ``...SSffffffZ`` names under plain string
     ordering and would otherwise shadow them in ``find_latest_table``.
+    When timestamp and suffix are equal, an explicit microsecond-format
+    name sorts after a legacy name (the precision tie-breaker), so a
+    zero-fraction ``...SS000000Z`` name still wins over ``...SSZ``.
     Non-matching names and timestamp-shaped names with invalid calendar
     values sort oldest.
 
@@ -35,10 +38,12 @@ def _run_sort_key(name: str) -> tuple[datetime.datetime, int]:
         name: Run directory name to order.
 
     Returns:
-        The parsed timestamp and numeric collision suffix, or the oldest
-        sentinel key when the name cannot be parsed.
+        The parsed timestamp, numeric collision suffix, and format
+        precision (0 for legacy second-resolution names, 1 for explicit
+        microsecond names), or the oldest sentinel key when the name
+        cannot be parsed.
     """
-    oldest = (datetime.datetime.min.replace(tzinfo=datetime.UTC), -1)
+    oldest = (datetime.datetime.min.replace(tzinfo=datetime.UTC), -1, -1)
     match = _RUN_NAME.match(name)
     if match is None:
         return oldest
@@ -49,7 +54,8 @@ def _run_sort_key(name: str) -> tuple[datetime.datetime, int]:
         suffix = int(match.group(3) or 0)
     except ValueError:
         return oldest
-    return (stamp, suffix)
+    precision = 1 if match.group(2) is not None else 0
+    return (stamp, suffix, precision)
 
 
 def new_run_dir(

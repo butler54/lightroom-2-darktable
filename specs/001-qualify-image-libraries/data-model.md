@@ -90,7 +90,6 @@ companion image): `path`, `issue`, `extension_class`.
 | `sha256`                        | string                                                   |                                                                       |
 | `nas_path`                      | string                                                   | original `/mnt/photos/...` path                                       |
 | `display_hint_path`             | string \| null                                           |                                                                       |
-| `unmappable_path`               | bool                                                     | nas path matched no PathMapping root (T031)                           |
 | `extension` / `extension_class` | string / enum                                            |                                                                       |
 | `status`                        | enum `replicated` \| `missing-locally` \| `not-relevant` | hash-only: `replicated` iff sha256 found in local index               |
 | `unhashed_source`               | bool                                                     | sha missing: file unreadable at the source node (T047)                |
