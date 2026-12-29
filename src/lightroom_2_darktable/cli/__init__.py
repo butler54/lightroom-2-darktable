@@ -251,6 +251,7 @@ def replicate(
         f" (of which expected-discarded: {counts['expected-discarded-missing']})\n"
         f"  not-relevant: {counts['not-relevant']}\n"
         f"  unmappable nas paths: {counts['unmappable-paths']}\n"
+        f"  unreadable at source: {counts['unhashed-source']}\n"
         f"  reconciliation: replicated + missing-locally = {relevant} relevant entries\n"
         f"  table: {table_path}"
     )

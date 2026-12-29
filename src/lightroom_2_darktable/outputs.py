@@ -26,11 +26,22 @@ def new_run_dir(base: pathlib.Path | None = None) -> pathlib.Path:
             (``platformdirs.user_data_dir("lightroom_2_darktable")``).
 
     Returns:
-        The created ``runs/<UTC-timestamp>`` directory (FR-010).
+        The created ``runs/<UTC-timestamp>`` directory (FR-010). Names use
+        microsecond resolution so back-to-back commands never collapse
+        into one run dir (T048), and a counter suffix guards the
+        pathological same-microsecond case — both preserve the
+        lexicographic ordering ``find_latest_table`` relies on.
     """
     root = base or pathlib.Path(platformdirs.user_data_dir("lightroom_2_darktable"))
-    run = root / "runs" / datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
-    run.mkdir(parents=True, exist_ok=True)
+    runs = root / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    run = runs / stamp
+    counter = 1
+    while run.exists():
+        run = runs / f"{stamp}-{counter}"
+        counter += 1
+    run.mkdir()
     return run
 
 
