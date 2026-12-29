@@ -55,6 +55,8 @@ def schema_valid_index(tmp_path: pathlib.Path) -> pathlib.Path:
         "sha256": [],
         "extension": [],
         "extension_class": [],
+        "source": [],
+        "display_hint_path": [],
     }).to_parquet(path)
     return path
 
