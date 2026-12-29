@@ -65,16 +65,38 @@ def test_companions(lrcat, tree) -> None:
     images = catalog.load_images(lrcat)
     index = scanner.scan_volume(tree)
     companions = qualify.companions(images, index)
-    by_path = {row["path"]: row["issue"] for row in companions.to_dict("records")}
+    by_path = {row["path"]: row for row in companions.to_dict("records")}
     # catalog image without sidecar
-    assert by_path[str(tree / "2020" / "img_b.jpg")] == "missing_sidecar"
+    assert by_path[str(tree / "2020" / "img_b.jpg")]["issue"] == "missing_sidecar"
     # sidecar without companion image
-    assert by_path[str(tree / "2020" / "orphan.xmp")] == "orphan_sidecar"
+    assert by_path[str(tree / "2020" / "orphan.xmp")]["issue"] == "orphan_sidecar"
     # img_a has its sidecar: neither direction reported
     assert str(tree / "2020" / "img_a.jpg") not in by_path
     assert str(tree / "2020" / "img_a.xmp") not in by_path
     # movies are not images: no sidecar expected
     assert str(tree / "movies" / "vid.mov") not in by_path
+
+
+def test_companions_no_duplicate_rows(lrcat, tree) -> None:
+    # T036: a catalogued on-disk image must yield exactly one companions
+    # row, even though both the catalog and the local index see it.
+    images = catalog.load_images(lrcat)
+    index = scanner.scan_volume(tree)
+    companions = qualify.companions(images, index)
+    rows = companions.to_dict("records")
+    pairs = [(row["path"], row["issue"]) for row in rows]
+    assert len(pairs) == len(set(pairs)), "duplicate companions rows"
+
+
+def test_companions_classifies_raw_catalog_images(lrcat, tree) -> None:
+    # T036: catalog rows carry their real extension class, not a hardcoded
+    # "image".
+    images = catalog.load_images(lrcat)
+    index = scanner.scan_volume(tree)
+    companions = qualify.companions(images, index)
+    by_path = {row["path"]: row for row in companions.to_dict("records")}
+    assert by_path[str(tree / "2020" / "raw.cr2")]["issue"] == "missing_sidecar"
+    assert by_path[str(tree / "2020" / "raw.cr2")]["extension_class"] == "raw"
 
 
 def test_duplicates_combined_with_catalog_context(lrcat, tree, tree_hashes) -> None:

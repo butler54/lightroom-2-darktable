@@ -87,6 +87,7 @@ def lrcat(tree: pathlib.Path, tmp_path: pathlib.Path) -> pathlib.Path:
             (1, 1, "img_a.jpg"),
             (2, 1, "img_b.jpg"),
             (3, 1, "img_missing.jpg"),
+            (4, 1, "raw.cr2"),
         ],
     )
     conn.executemany(
@@ -95,6 +96,7 @@ def lrcat(tree: pathlib.Path, tmp_path: pathlib.Path) -> pathlib.Path:
             (10, 1, 1.0),
             (11, 2, -1.0),
             (12, 3, 0.0),
+            (13, 4, 0.0),
         ],
     )
     conn.executemany(

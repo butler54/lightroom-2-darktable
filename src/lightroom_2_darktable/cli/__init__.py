@@ -10,6 +10,7 @@ XDG data dir; the nas is never contacted by default.
 from __future__ import annotations
 
 import pathlib
+import sqlite3
 import subprocess
 
 import pandas as pd
@@ -54,10 +55,11 @@ def scan(
     run = outputs.new_run_dir(output_dir)
     index_path = outputs.write_table(frame, "file_index", run)
 
-    scanned = len(frame)
-    hashed = int(frame["sha256"].notna().sum())
-    errors = int((frame["readable"] == False).sum())  # noqa: E712
-    non_relevant = int((~frame["extension"].isin(constants.RELEVANT_EXTENSIONS)).sum())
+    counts = scanner.reconcile(frame)
+    scanned = counts["scanned"]
+    hashed = counts["hashed"]
+    errors = counts["errors"]
+    non_relevant = counts["not-relevant"]
 
     outputs.write_manifest(
         run,
@@ -105,10 +107,14 @@ def qualify(
         raise typer.Exit(code=2)
     try:
         local_index = pd.read_parquet(index_path)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         console.err.print(f"[red]cannot read index {index_path}: {exc}[/red]")
         raise typer.Exit(code=2) from exc
-    images = catalog.load_images(catalog_path)
+    try:
+        images = catalog.load_images(catalog_path)
+    except (sqlite3.DatabaseError, pd.errors.DatabaseError) as exc:
+        console.err.print(f"[red]cannot read catalog {catalog_path}: {exc}[/red]")
+        raise typer.Exit(code=2) from exc
     nas = nas_index.load_nas_index(nas_path)
 
     run = outputs.new_run_dir(output_dir)
@@ -165,11 +171,15 @@ def replicate(
         raise typer.Exit(code=2)
     try:
         local_index = pd.read_parquet(index_path)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         console.err.print(f"[red]cannot read index {index_path}: {exc}[/red]")
         raise typer.Exit(code=2) from exc
 
-    images = catalog.load_images(catalog_path)
+    try:
+        images = catalog.load_images(catalog_path)
+    except (sqlite3.DatabaseError, pd.errors.DatabaseError) as exc:
+        console.err.print(f"[red]cannot read catalog {catalog_path}: {exc}[/red]")
+        raise typer.Exit(code=2) from exc
     nas = nas_index.load_nas_index(nas_path)
 
     result = replication.replication(nas, local_index, images)

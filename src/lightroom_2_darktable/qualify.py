@@ -77,6 +77,9 @@ def companions(images: pd.DataFrame, index: pd.DataFrame) -> pd.DataFrame:
         stems.setdefault(f"{directory}/{stem}", set()).add(str(row["extension_class"]))
 
     issues: list[dict[str, object]] = []
+    # T036: catalogued paths reported by the catalog loop so the local
+    # loop does not emit a duplicate row for the same file.
+    catalog_reported: set[str] = set()
 
     catalog_images = images[
         images["full_path"].map(
@@ -89,14 +92,23 @@ def companions(images: pd.DataFrame, index: pd.DataFrame) -> pd.DataFrame:
         stem = full_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
         sidecar = f"{full_path.rsplit('/', 1)[0]}/{stem}.xmp"
         if sidecar not in local_paths:
+            # T036: real class, not a hardcoded "image"
+            extension = full_path.rsplit(".", 1)[-1].lower()
             issues.append(
-                {"path": full_path, "issue": "missing_sidecar", "extension_class": "image"}
+                {
+                    "path": full_path,
+                    "issue": "missing_sidecar",
+                    "extension_class": constants.classify_extension(extension),
+                }
             )
+            catalog_reported.add(full_path)
 
     for row in index.to_dict("records"):
         path = str(row["path"])
         extension_class = str(row["extension_class"])
         if extension_class not in SIDECAR_CLASSES:
+            continue
+        if path in catalog_reported:
             continue
         stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
         sidecar = f"{path.rsplit('/', 1)[0]}/{stem}.xmp"

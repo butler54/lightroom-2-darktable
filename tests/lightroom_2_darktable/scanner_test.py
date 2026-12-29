@@ -115,3 +115,28 @@ def test_scan_unreadable_directory_counts_error(tree) -> None:
     # the readable file outside the locked dir is still fine
     rows = scan(frame.to_dict("records"))
     assert rows[str(tree / "2020" / "img_b.jpg")]["readable"] is True
+
+
+def test_reconcile_categories_are_exclusive(tree) -> None:
+    # SC-001 (T035): hashed + not-relevant + errors == scanned with
+    # mutually exclusive categories, including errored non-relevant files
+    # and unreadable-directory records.
+    links = [
+        tree / "2020" / "dangling.jpg",  # relevant extension, unreadable
+        tree / "2020" / "dangling.txt",  # non-relevant extension, unreadable
+    ]
+    for i, link in enumerate(links):
+        link.symlink_to(tree / "2020" / f"does-not-exist-{i}")
+    try:
+        frame = scanner.scan_volume(tree)
+    finally:
+        for link in links:
+            link.unlink()
+    counts = scanner.reconcile(frame)
+    assert counts["scanned"] == len(frame)
+    assert (
+        counts["hashed"] + counts["not-relevant"] + counts["errors"]
+        == counts["scanned"]
+    )
+    assert counts["errors"] == 2
+    assert counts["hashed"] == int(frame["sha256"].notna().sum())

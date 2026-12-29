@@ -74,6 +74,27 @@ def _hash_remote(path: str) -> tuple[str, str | None, str | None]:
     return _hash_file(path)
 
 
+def reconcile(frame: pd.DataFrame) -> dict[str, int]:
+    """Derive mutually exclusive SC-001 reconciliation counts (T035).
+
+    Args:
+        frame: Result of :func:`scan_volume`.
+
+    Returns:
+        Counts where ``hashed + not-relevant + errors == scanned`` holds
+        even when errors > 0: errored rows are counted once, never also
+        as hashed or not-relevant.
+    """
+    errored = frame["readable"].eq(False)
+    hashed = frame["sha256"].notna()
+    return {
+        "scanned": len(frame),
+        "hashed": int(hashed.sum()),
+        "not-relevant": int((~hashed & ~errored).sum()),
+        "errors": int(errored.sum()),
+    }
+
+
 def scan_volume(root: pathlib.Path) -> pd.DataFrame:
     """Index every file under ``root`` (FR-001).
 
