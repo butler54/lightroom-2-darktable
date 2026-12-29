@@ -42,7 +42,7 @@ l2d scan [--root PATH] [--output-dir PATH]
 Catalog joins and dedup (requires a prior `scan` run or `--index`).
 
 ```text
-l2d qualify [--catalog PATH] [--index PATH] [--nas-index PATH] [--output-dir PATH]
+l2d qualify [--catalog-path PATH] [--index PATH] [--nas-index-path PATH] [--output-dir PATH]
 ```
 
 - Reads the consolidated catalog via immutable read-only SQLite (R3).
@@ -57,7 +57,7 @@ l2d qualify [--catalog PATH] [--index PATH] [--nas-index PATH] [--output-dir PAT
 Replication scorecard (requires `scan` output + nas index).
 
 ```text
-l2d replicate [--nas-index PATH] [--index PATH] [--catalog-path PATH] [--output-dir PATH]
+l2d replicate [--nas-index-path PATH] [--index PATH] [--catalog-path PATH] [--output-dir PATH]
 ```
 
 - Loads the nas index (`relevant_files.csv` or `relevant.parquet`) —
