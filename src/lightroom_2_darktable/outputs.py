@@ -31,6 +31,9 @@ def _run_sort_key(name: str) -> tuple[datetime.datetime, int]:
     Non-matching names and timestamp-shaped names with invalid calendar
     values sort oldest.
 
+    Args:
+        name: Run directory name to order.
+
     Returns:
         The parsed timestamp and numeric collision suffix, or the oldest
         sentinel key when the name cannot be parsed.
