@@ -96,7 +96,18 @@ def qualify(
         raise typer.Exit(code=2)
     nas_path = nas_index_path or pathlib.Path.cwd() / constants.NAS_INDEX_PATH
 
-    local_index = pd.read_parquet(index_path)
+    # contracts/cli.md: bad/missing inputs exit 2 with a clear message.
+    if not catalog_path.exists():
+        console.err.print(f"[red]catalog {catalog_path} does not exist[/red]")
+        raise typer.Exit(code=2)
+    if not nas_path.exists():
+        console.err.print(f"[red]nas index {nas_path} does not exist[/red]")
+        raise typer.Exit(code=2)
+    try:
+        local_index = pd.read_parquet(index_path)
+    except OSError as exc:
+        console.err.print(f"[red]cannot read index {index_path}: {exc}[/red]")
+        raise typer.Exit(code=2) from exc
     images = catalog.load_images(catalog_path)
     nas = nas_index.load_nas_index(nas_path)
 
@@ -131,6 +142,7 @@ def qualify(
 def replicate(
     index: pathlib.Path | None = None,
     nas_index_path: pathlib.Path | None = None,
+    catalog_path: pathlib.Path = constants.CATALOG_PATH,
     output_dir: pathlib.Path | None = None,
 ) -> None:
     """Score replication of the nas index against the local set (US2).
@@ -146,24 +158,33 @@ def replicate(
     if not nas_path.exists():
         console.err.print(f"[red]nas index {nas_path} does not exist[/red]")
         raise typer.Exit(code=2)
+    # contracts/cli.md: a missing catalog is a bad input (exit 2), never a
+    # silent degradation to an all-null scorecard (T033).
+    if not catalog_path.exists():
+        console.err.print(f"[red]catalog {catalog_path} does not exist[/red]")
+        raise typer.Exit(code=2)
+    try:
+        local_index = pd.read_parquet(index_path)
+    except OSError as exc:
+        console.err.print(f"[red]cannot read index {index_path}: {exc}[/red]")
+        raise typer.Exit(code=2) from exc
 
-    local_index = pd.read_parquet(index_path)
+    images = catalog.load_images(catalog_path)
     nas = nas_index.load_nas_index(nas_path)
-    # Catalog context is read-only; a missing catalog degrades to nulls.
-    images = (
-        catalog.load_images(constants.CATALOG_PATH)
-        if constants.CATALOG_PATH.exists()
-        else pd.DataFrame(columns=["full_path", "in_collection", "pick"])
-    )
 
     result = replication.replication(nas, local_index, images)
     counts = replication.summarize(result)
 
     run = outputs.new_run_dir(output_dir)
     table_path = outputs.write_table(result, "replication", run)
+    manifest = {
+        "index": index_path.as_posix(),
+        "nas_index": nas_path.as_posix(),
+        "catalog": catalog_path.as_posix(),
+    }
     outputs.write_manifest(
         run,
-        inputs={"index": index_path.as_posix(), "nas_index": nas_path.as_posix()},
+        inputs=manifest,
         row_counts={"replication": len(result)},
         error_count=0,
     )
@@ -174,6 +195,7 @@ def replicate(
         f"  missing-locally: {counts['missing-locally']}"
         f" (of which expected-discarded: {counts['expected-discarded-missing']})\n"
         f"  not-relevant: {counts['not-relevant']}\n"
+        f"  unmappable nas paths: {counts['unmappable-paths']}\n"
         f"  reconciliation: replicated + missing-locally = {relevant} relevant entries\n"
         f"  table: {table_path}"
     )

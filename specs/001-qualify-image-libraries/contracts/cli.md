@@ -57,14 +57,17 @@ l2d qualify [--catalog PATH] [--index PATH] [--nas-index PATH] [--output-dir PAT
 Replication scorecard (requires `scan` output + nas index).
 
 ```text
-l2d replicate [--nas-index PATH] [--index PATH] [--output-dir PATH]
+l2d replicate [--nas-index PATH] [--index PATH] [--catalog-path PATH] [--output-dir PATH]
 ```
 
 - Loads the nas index (`relevant_files.csv` or `relevant.parquet`) —
   reuses existing hashes, never contacts the NAS (FR-013/FR-015).
 - Produces `replication.parquet` (statuses, matched local paths,
-  discard-rule columns) + `summary.txt` with the SC-004 arithmetic and the
-  derived "missing-locally but expected-discarded" count (FR-012).
+  discard-rule columns, unmappable-path flag) + `summary.txt` with the
+  SC-004 arithmetic, the derived "missing-locally but expected-discarded"
+  count (FR-012), and the unmappable-path count.
+- A missing catalog is a bad input (exit 2) — never a silent degradation
+  to an all-null scorecard (T033).
 
 ## `l2d fetch-remote-index` (optional, never default)
 

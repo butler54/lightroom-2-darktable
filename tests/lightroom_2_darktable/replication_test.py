@@ -171,3 +171,23 @@ def test_replication_every_entry_gets_one_status(lrcat, tree, tree_hashes) -> No
     nas = nas_index.load_nas_index(csv)
     result = replication.replication(nas, index, images)
     assert len(result) == len(nas)  # SC-003
+
+
+def test_replication_unmappable_paths_carried_and_counted(lrcat, tree) -> None:
+    # spec Edge Case: unknown-root nas paths are shown as-is, flagged, and
+    # counted in the summary rather than silently dropped (T031)
+    images, index = build_frames(lrcat, tree)
+    csv = write_nas_csv(
+        tree.parent,
+        [
+            ("/srv/unknown-root/x.jpg", "aa" * 32),
+            ("/mnt/photos/2020/ok.jpg", "bb" * 32),
+        ],
+    )
+    nas = nas_index.load_nas_index(csv)
+    result = replication.replication(nas, index, images)
+    by_path = {row["nas_path"]: row for row in result.to_dict("records")}
+    assert by_path["/srv/unknown-root/x.jpg"]["unmappable_path"] is True
+    assert by_path["/mnt/photos/2020/ok.jpg"]["unmappable_path"] is False
+    summary = replication.summarize(result)
+    assert summary["unmappable-paths"] == 1
