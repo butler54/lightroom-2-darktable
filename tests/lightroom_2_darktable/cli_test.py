@@ -23,7 +23,14 @@ runner = CliRunner()
 def _fake_index(tmp_path: pathlib.Path) -> pathlib.Path:
     run = outputs_mod.new_run_dir(tmp_path)
     path = run / "file_index.parquet"
-    pd.DataFrame({"path": [], "sha256": []}).to_parquet(path)
+    pd.DataFrame(
+        {
+            "path": [],
+            "sha256": [],
+            "extension": [],
+            "extension_class": [],
+        }
+    ).to_parquet(path)
     return path
 
 
