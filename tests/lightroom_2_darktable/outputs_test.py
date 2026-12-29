@@ -122,13 +122,14 @@ def test_new_run_dir_collision_beyond_nine(tmp_path: pathlib.Path) -> None:
     names = [run.name for run in run_dirs]
     assert len(set(names)) == 12
     assert names[-1] == f"{frozen.strftime('%Y%m%dT%H%M%S%fZ')}-11"
-    # suffix ordering must be numeric (-11 > -9), not lexicographic
+    # Put tables in -9, -10, and -11 so lexicographic ordering would
+    # incorrectly select -9 instead of the numerically newest -11.
     frame = pd.DataFrame({"path": [], "sha256": []})
-    outputs.write_table(frame, "file_index", run_dirs[0])
-    outputs.write_table(frame, "file_index", run_dirs[-1])
+    for index in (9, 10, 11):
+        outputs.write_table(frame, "file_index", run_dirs[index])
     found = outputs.find_latest_table("file_index", tmp_path)
     assert found is not None
-    assert found.parent == run_dirs[-1]
+    assert found.parent == run_dirs[11]
 
 
 def test_find_latest_table_mixed_legacy_and_new_names(tmp_path: pathlib.Path) -> None:
@@ -141,3 +142,16 @@ def test_find_latest_table_mixed_legacy_and_new_names(tmp_path: pathlib.Path) ->
     found = outputs.find_latest_table("file_index", tmp_path)
     assert found is not None
     assert found.parent == new
+
+
+def test_find_latest_table_ignores_invalid_timestamps(tmp_path: pathlib.Path) -> None:
+    """T048: timestamp-shaped invalid names do not abort run lookup."""
+    frame = pd.DataFrame({"path": [], "sha256": []})
+    for name in ("20261301T000000Z", "20260230T000000Z"):
+        invalid = _make_run(tmp_path, name)
+        outputs.write_table(frame, "file_index", invalid)
+    valid = _make_run(tmp_path, "20260101T000000123456Z")
+    outputs.write_table(frame, "file_index", valid)
+    found = outputs.find_latest_table("file_index", tmp_path)
+    assert found is not None
+    assert found.parent == valid

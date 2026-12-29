@@ -162,10 +162,10 @@ def summarize(frame: pd.DataFrame) -> dict[str, int]:
         frame: Result of :func:`replication`.
 
     Returns:
-        Counts per status plus ``expected-discarded-missing`` — the
-        missing-locally rows matching the notebook discard rules
-        (FR-012) — ``unmappable-paths`` (nas paths matching no
-        PathMapping root) and ``unhashed-source`` (rows whose sha was
+        Counts per status, plus ``expected-discarded-missing``
+        (missing-locally rows matching the notebook discard rules,
+        FR-012), ``unmappable-paths`` (nas paths matching no
+        PathMapping root), and ``unhashed-source`` (rows whose sha was
         missing because the file was unreadable at the source node,
         T047).
     """

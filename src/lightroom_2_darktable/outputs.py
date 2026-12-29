@@ -28,15 +28,25 @@ def _run_sort_key(name: str) -> tuple[datetime.datetime, int]:
     Tolerates legacy second-resolution ``...SSZ`` names, which sort after
     the newer microsecond ``...SSffffffZ`` names under plain string
     ordering and would otherwise shadow them in ``find_latest_table``.
-    Non-matching names sort oldest.
+    Non-matching names and timestamp-shaped names with invalid calendar
+    values sort oldest.
+
+    Returns:
+        The parsed timestamp and numeric collision suffix, or the oldest
+        sentinel key when the name cannot be parsed.
     """
+    oldest = (datetime.datetime.min.replace(tzinfo=datetime.UTC), -1)
     match = _RUN_NAME.match(name)
     if match is None:
-        return (datetime.datetime.min.replace(tzinfo=datetime.UTC), -1)
-    stamp = datetime.datetime.strptime(match.group(1), "%Y%m%dT%H%M%S").replace(
-        tzinfo=datetime.UTC, microsecond=int(match.group(2) or 0)
-    )
-    return (stamp, int(match.group(3) or 0))
+        return oldest
+    try:
+        stamp = datetime.datetime.strptime(match.group(1), "%Y%m%dT%H%M%S").replace(
+            tzinfo=datetime.UTC, microsecond=int(match.group(2) or 0)
+        )
+        suffix = int(match.group(3) or 0)
+    except ValueError:
+        return oldest
+    return (stamp, suffix)
 
 
 def new_run_dir(
