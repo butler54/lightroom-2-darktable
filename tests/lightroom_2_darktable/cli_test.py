@@ -351,3 +351,30 @@ def test_qualify_wrong_shape_nas_parquet_exits_2(
         ],
     )
     assert result.exit_code == 2
+
+
+def test_replicate_summary_counts_unreadable_at_source(
+    tmp_path: pathlib.Path, lrcat: pathlib.Path
+) -> None:
+    """T047: the replicate summary surfaces the unreadable-at-source count."""
+    index = _fake_index(tmp_path)
+    nas = tmp_path / "nas.csv"
+    nas.write_text(",paths,extensions,file_name,directory,sha\n3,/mnt/photos/x.jpg,jpg,x.jpg,/mnt/photos,\n")
+    result = runner.invoke(
+        cli.app,
+        [
+            "replicate",
+            "--index",
+            str(index),
+            "--catalog-path",
+            str(lrcat),
+            "--nas-index-path",
+            str(nas),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    runs = sorted((tmp_path / "runs").iterdir())
+    summary = (runs[-1] / "summary.txt").read_text()
+    assert "unreadable at source: 1" in summary

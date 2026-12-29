@@ -95,6 +95,11 @@ def replication(
         else:
             status = "missing-locally"
 
+        # T047: sha missing means the file was unreadable at the source
+        # node — flag it so the scorecard never silently folds source
+        # errors into genuine replication gaps.
+        unhashed_source = not sha
+
         member, pick = (
             context.get(sha, (None, None)) if matched and sha else (None, None)
         )
@@ -117,6 +122,7 @@ def replication(
                 "extension": row["extension"],
                 "extension_class": row["extension_class"],
                 "status": status,
+                "unhashed_source": unhashed_source,
                 "matched_local_paths": matched,
                 "hint_path_matched": (hint in matched) if matched else False,
                 "excluded_dir_match": excluded,
@@ -135,6 +141,7 @@ def replication(
             "extension",
             "extension_class",
             "status",
+            "unhashed_source",
             "matched_local_paths",
             "hint_path_matched",
             "excluded_dir_match",
@@ -164,4 +171,5 @@ def summarize(frame: pd.DataFrame) -> dict[str, int]:
     summary = {status: int(counts.get(status, 0)) for status in ("replicated", "missing-locally", "not-relevant")}
     summary["expected-discarded-missing"] = discarded_missing
     summary["unmappable-paths"] = int(frame["unmappable_path"].eq(True).sum())
+    summary["unhashed-source"] = int(frame["unhashed_source"].eq(True).sum())
     return summary

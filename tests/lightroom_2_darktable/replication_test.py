@@ -191,3 +191,19 @@ def test_replication_unmappable_paths_carried_and_counted(lrcat, tree) -> None:
     assert by_path["/mnt/photos/2020/ok.jpg"]["unmappable_path"] is False
     summary = replication.summarize(result)
     assert summary["unmappable-paths"] == 1
+
+
+def test_replication_flags_unreadable_at_source(lrcat, tree) -> None:
+    """T047: sha-NaN nas rows (unreadable at the source) are flagged and
+    counted separately, never silently folded into missing-locally."""
+    images, index = build_frames(lrcat, tree)
+    csv = write_nas_csv(tree.parent, [("/mnt/photos/2020/broken.jpg", "")])
+    nas = nas_index.load_nas_index(csv)
+    result = replication.replication(nas, index, images)
+    row = result.to_dict("records")[0]
+    assert row["status"] == "missing-locally"
+    assert row["unhashed_source"] is True
+    summary = replication.summarize(result)
+    assert summary["unhashed-source"] == 1
+    # SC-004 arithmetic stays intact
+    assert summary["replicated"] + summary["missing-locally"] == len(nas)

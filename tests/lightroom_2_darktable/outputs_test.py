@@ -100,3 +100,14 @@ def test_find_latest_table_skips_runs_without_table(tmp_path: pathlib.Path) -> N
     found = outputs.find_latest_table("file_index", tmp_path)
     assert found is not None
     assert found.parent == with_table
+
+
+def test_new_run_dir_same_second_unique(tmp_path: pathlib.Path) -> None:
+    """T048: back-to-back calls never collapse into one run directory."""
+    first = outputs.new_run_dir(tmp_path)
+    second = outputs.new_run_dir(tmp_path)
+    assert first != second
+    assert first.exists()
+    assert second.exists()
+    # lexicographic ordering for find_latest_table still holds
+    assert str(second) > str(first)
