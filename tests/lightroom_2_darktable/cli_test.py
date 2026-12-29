@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 import pandas as pd
@@ -183,3 +184,49 @@ def test_replicate_corrupt_nas_index_exits_2(
         ],
     )
     assert result.exit_code == 2
+
+
+def test_scan_happy_path_writes_run(tree, tmp_path: pathlib.Path) -> None:
+    """T041: scan exit 0, outputs written, manifest + summary correct."""
+    result = runner.invoke(
+        cli.app, ["scan", "--root", str(tree), "--output-dir", str(tmp_path)]
+    )
+    assert result.exit_code == 0, result.output
+    runs = sorted((tmp_path / "runs").iterdir())
+    run = runs[-1]
+    assert (run / "file_index.parquet").exists()
+    manifest = json.loads((run / "manifest.json").read_text())
+    assert manifest["tool_version"]
+    assert manifest["row_counts"]["file_index"] == len(
+        list(tree.rglob("*"))
+    ) - len([p for p in tree.rglob("*") if p.is_dir()])
+    summary = (run / "summary.txt").read_text()
+    assert "== scanned" in summary
+
+
+def test_scan_missing_root_exits_2(tmp_path: pathlib.Path) -> None:
+    """T041: an unmounted root is a bad input (exit 2)."""
+    result = runner.invoke(
+        cli.app,
+        ["scan", "--root", str(tmp_path / "not-mounted"), "--output-dir", str(tmp_path)],
+    )
+    assert result.exit_code == 2
+
+
+def test_scan_unreadable_file_exits_3_after_outputs(tree, tmp_path: pathlib.Path) -> None:
+    """T041: unreadable files exit 3 but outputs are still written."""
+    locked = tree / "2020" / "img_a.jpg"
+    locked.chmod(0o000)
+    try:
+        result = runner.invoke(
+            cli.app, ["scan", "--root", str(tree), "--output-dir", str(tmp_path)]
+        )
+    finally:
+        locked.chmod(0o644)
+    assert result.exit_code == 3, result.output
+    runs = sorted((tmp_path / "runs").iterdir())
+    run = runs[-1]
+    assert (run / "file_index.parquet").exists()
+    assert (run / "summary.txt").exists()
+    manifest = json.loads((run / "manifest.json").read_text())
+    assert manifest["error_count"] == 1

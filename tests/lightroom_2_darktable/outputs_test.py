@@ -66,3 +66,37 @@ def test_qualification_outputs_stable(tree, lrcat) -> None:
         frame_a = pd.read_parquet(run_a / f"{name}.parquet")
         frame_b = pd.read_parquet(run_b / f"{name}.parquet")
         pd.testing.assert_frame_equal(frame_a, frame_b)
+
+
+def _make_run(base: pathlib.Path, name: str) -> pathlib.Path:
+    run = base / "runs" / name
+    run.mkdir(parents=True)
+    return run
+
+
+def test_find_latest_table_picks_newest_run(tmp_path: pathlib.Path) -> None:
+    """T044: default --index resolution picks the newest run's table."""
+    frame = pd.DataFrame({"path": [], "sha256": []})
+    outputs.write_table(frame, "file_index", _make_run(tmp_path, "20260101T000000Z"))
+    newest = _make_run(tmp_path, "20260102T000000Z")
+    outputs.write_table(frame, "file_index", newest)
+    found = outputs.find_latest_table("file_index", tmp_path)
+    assert found is not None
+    assert found.parent == newest
+
+
+def test_find_latest_table_none_when_no_runs(tmp_path: pathlib.Path) -> None:
+    """T044: no runs root means no default index (None)."""
+    assert outputs.find_latest_table("file_index", tmp_path) is None
+
+
+def test_find_latest_table_skips_runs_without_table(tmp_path: pathlib.Path) -> None:
+    """T044: a run missing the table does not hide older runs that have it."""
+    with_table = _make_run(tmp_path, "20260101T000000Z")
+    outputs.write_table(
+        pd.DataFrame({"path": [], "sha256": []}), "file_index", with_table
+    )
+    _make_run(tmp_path, "20260102T000000Z")  # newer run, no parquet inside
+    found = outputs.find_latest_table("file_index", tmp_path)
+    assert found is not None
+    assert found.parent == with_table
