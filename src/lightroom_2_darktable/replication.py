@@ -111,6 +111,9 @@ def replication(
                 "nas_path": row["path"],
                 "sha256": sha,
                 "display_hint_path": hint,
+                # spec Edge Case: unknown-root nas paths stay visible and
+                # counted rather than silently dropped (T031)
+                "unmappable_path": bool(row["unmappable_path"]),
                 "extension": row["extension"],
                 "extension_class": row["extension_class"],
                 "status": status,
@@ -122,7 +125,24 @@ def replication(
                 "expected_discarded": expected_discarded,
             }
         )
-    return pd.DataFrame.from_records(records)
+    return pd.DataFrame.from_records(
+        records,
+        columns=[
+            "nas_path",
+            "sha256",
+            "display_hint_path",
+            "unmappable_path",
+            "extension",
+            "extension_class",
+            "status",
+            "matched_local_paths",
+            "hint_path_matched",
+            "excluded_dir_match",
+            "collection_member",
+            "pick",
+            "expected_discarded",
+        ],
+    )
 
 
 def summarize(frame: pd.DataFrame) -> dict[str, int]:
@@ -143,4 +163,5 @@ def summarize(frame: pd.DataFrame) -> dict[str, int]:
     )
     summary = {status: int(counts.get(status, 0)) for status in ("replicated", "missing-locally", "not-relevant")}
     summary["expected-discarded-missing"] = discarded_missing
+    summary["unmappable-paths"] = int(frame["unmappable_path"].eq(True).sum())
     return summary

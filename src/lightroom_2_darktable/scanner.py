@@ -98,32 +98,55 @@ def scan_volume(root: pathlib.Path) -> pd.DataFrame:
 
     records: list[dict[str, object]] = []
     hash_targets: list[str] = []
-    for dirpath, _dirnames, filenames in os.walk(root):
+
+    def base_record(path_str: str, filename: str) -> dict[str, object]:
+        full = pathlib.Path(path_str)
+        extension = full.suffix.lstrip(".").lower()
+        return {
+            "source": "local",
+            "path": path_str,
+            "display_hint_path": path_str,
+            "unmappable_path": False,
+            "file_name": filename,
+            "directory": full.parent.as_posix(),
+            "extension": extension,
+            "extension_class": constants.classify_extension(extension),
+            "sha256": None,
+            "byte_size": None,
+            "mtime": None,
+            "readable": None,
+            "excluded_dir_match": constants.excluded_dir_match(path_str),
+            "error": None,
+        }
+
+    def record_dir_error(err: OSError) -> None:
+        # spec Edge Case: an unreadable directory MUST be recorded/counted
+        # rather than silently skipped (T030).
+        path = getattr(err, "filename", None)
+        if path is None:
+            return
+        record = base_record(str(path), pathlib.Path(str(path)).name)
+        record["readable"] = False
+        record["error"] = str(err)
+        records.append(record)
+
+    for dirpath, _dirnames, filenames in os.walk(root, onerror=record_dir_error):
         for filename in filenames:
             full = pathlib.Path(dirpath) / filename
             path_str = full.as_posix()
-            extension = full.suffix.lstrip(".").lower()
-            record: dict[str, object] = {
-                "source": "local",
-                "path": path_str,
-                "display_hint_path": path_str,
-                "unmappable_path": False,
-                "file_name": filename,
-                "directory": full.parent.as_posix(),
-                "extension": extension,
-                "extension_class": constants.classify_extension(extension),
-                "sha256": None,
-                "byte_size": None,
-                "mtime": None,
-                "readable": None,
-                "excluded_dir_match": constants.excluded_dir_match(path_str),
-                "error": None,
-            }
-            stat = full.stat()
+            record = base_record(path_str, filename)
+            records.append(record)
+            try:
+                stat = full.stat()
+            except OSError as exc:
+                # spec Edge Case: unreadable file (dangling symlink,
+                # vanished mid-scan) → `error` status, scan continues.
+                record["readable"] = False
+                record["error"] = str(exc)
+                continue
             record["byte_size"] = stat.st_size
             record["mtime"] = stat.st_mtime
-            records.append(record)
-            if extension in constants.RELEVANT_EXTENSIONS:
+            if record["extension"] in constants.RELEVANT_EXTENSIONS:
                 hash_targets.append(path_str)
 
     if hash_targets:

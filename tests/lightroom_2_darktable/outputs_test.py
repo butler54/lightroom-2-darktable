@@ -9,6 +9,7 @@ import pathlib
 import pandas as pd
 
 from lightroom_2_darktable import catalog, outputs, qualify, scanner
+from lightroom_2_darktable.__about__ import __version__
 
 
 def test_run_dir_is_under_data_home(tmp_path: pathlib.Path) -> None:
@@ -43,6 +44,8 @@ def test_manifest_records_provenance(tmp_path: pathlib.Path) -> None:
     assert data["row_counts"]["missing_on_disk"] == 3
     assert data["error_count"] == 1
     assert "timestamp" in data
+    # data-model.md manifest: tool version is provenance (T032)
+    assert data["tool_version"] == __version__
 
 
 def test_qualification_outputs_stable(tree, lrcat) -> None:

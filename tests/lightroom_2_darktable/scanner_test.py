@@ -74,3 +74,44 @@ def test_scan_reconciles_counts(tree) -> None:
     frame = scanner.scan_volume(tree)
     files = {p for p in tree.rglob("*") if p.is_file()}
     assert len(frame) == len(files)
+
+
+def test_scan_dangling_symlink_records_error(tree) -> None:
+    # spec Edge Case: unreadable/vanished file MUST be recorded with an
+    # `error` status and the scan MUST continue (T030)
+    link = tree / "2020" / "dangling.jpg"
+    link.symlink_to(tree / "2020" / "does-not-exist.jpg")
+    try:
+        frame = scanner.scan_volume(tree)
+    finally:
+        link.unlink()
+    rows = scan(frame.to_dict("records"))
+    bad = rows[str(link)]
+    assert bad["readable"] is False
+    assert bad["error"] is not None
+    # other files still scanned
+    assert rows[str(tree / "2020" / "img_b.jpg")]["readable"] is True
+
+
+def test_scan_unreadable_directory_counts_error(tree) -> None:
+    # spec Edge Case: an unreadable subdirectory MUST surface in the scan
+    # summary error count rather than being silently skipped (T030)
+    locked_dir = tree / "locked"
+    locked_dir.mkdir()
+    (locked_dir / "hidden.jpg").write_text("secret")
+    os.chmod(locked_dir, 0o000)
+    try:
+        frame = scanner.scan_volume(tree)
+        errors = int((frame["readable"] == False).sum())  # noqa: E712
+        dir_errors = int(
+            ((frame["path"] == locked_dir.as_posix())
+             & (frame["readable"] == False))  # noqa: E712
+            .sum()
+        )
+    finally:
+        os.chmod(locked_dir, 0o755)
+    assert dir_errors == 1
+    assert errors >= 1
+    # the readable file outside the locked dir is still fine
+    rows = scan(frame.to_dict("records"))
+    assert rows[str(tree / "2020" / "img_b.jpg")]["readable"] is True

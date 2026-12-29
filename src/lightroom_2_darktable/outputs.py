@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 import platformdirs
 
+from lightroom_2_darktable.__about__ import __version__
+
 if TYPE_CHECKING:
     import pandas as pd
 
@@ -67,6 +69,7 @@ def write_manifest(
         Path of the written ``manifest.json``.
     """
     manifest: dict[str, Any] = {
+        "tool_version": __version__,
         "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
         "inputs": inputs,
         "row_counts": row_counts,
