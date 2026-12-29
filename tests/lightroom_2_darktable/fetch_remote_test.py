@@ -110,3 +110,66 @@ def test_fetch_remote_index_traceback_exits_2(
         ["fetch-remote-index", "--host", "user@example", "--output-dir", str(tmp_path)],
     )
     assert result.exit_code == 2
+
+
+def test_fetch_remote_index_remote_exit_3_passes_through(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """T042: remote exit 3 (unreadable files) still repatriates and exits 3."""
+
+    def on_call(index: int, args: list[str]) -> None:
+        if index == 2:
+            pathlib.Path(args[3]).write_text(GOOD_CSV, encoding="utf-8")
+
+    fake_run, calls = fake_run_factory(
+        [(0, ""), (3, "l2d-indexer: 2 files were unreadable\n"), (0, ""), (0, "")],
+        on_call=on_call,
+    )
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    result = runner.invoke(
+        cli.app,
+        ["fetch-remote-index", "--host", "user@example", "--output-dir", str(tmp_path)],
+    )
+    # the completed index is NOT discarded: all four steps ran
+    assert len(calls) == 4
+    runs = sorted((tmp_path / "runs").iterdir())
+    assert (runs[-1] / "remote_index.parquet").exists()
+    assert (runs[-1] / "summary.txt").exists()
+    assert result.exit_code == 3
+    assert "unreadable" in (runs[-1] / "summary.txt").read_text()
+
+
+def test_fetch_remote_index_failure_warns_about_remote_artifacts(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """T042: hard failures still exit 2 but surface stranded remote artifacts."""
+    fake_run, _calls = fake_run_factory([(0, ""), (1, "ssh: boom\n")])
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    result = runner.invoke(
+        cli.app,
+        ["fetch-remote-index", "--host", "user@example", "--output-dir", str(tmp_path)],
+    )
+    assert result.exit_code == 2
+    assert "may remain" in result.output
+
+
+def test_fetch_remote_index_corrupt_repatriated_csv_exits_2(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """T043: a corrupt repatriated CSV exits 2, not a pandas traceback."""
+
+    def on_call(index: int, args: list[str]) -> None:
+        if index == 2:
+            pathlib.Path(args[3]).write_text(
+                "paths;extensions;;broken;;columns;;\x00\x01", encoding="utf-8"
+            )
+
+    fake_run, _calls = fake_run_factory(
+        [(0, ""), (0, ""), (0, ""), (0, "")], on_call=on_call
+    )
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    result = runner.invoke(
+        cli.app,
+        ["fetch-remote-index", "--host", "user@example", "--output-dir", str(tmp_path)],
+    )
+    assert result.exit_code == 2

@@ -233,6 +233,11 @@ def fetch_remote_index(
     its own Python, and repatriates only the resulting CSV (constitution
     Principle V). Never invoked by other commands; a first run of any
     analysis does NOT need this.
+
+    Raises:
+        typer.Exit: Exit 2 on a failed SSH/SCP or corrupt repatriated
+            index; 3 when the remote indexer completed with unreadable
+            files (the index is still repatriated and converted).
     """
     indexer_local = pathlib.Path(__file__).parent / "remote" / "indexer.py"
     run = outputs.new_run_dir(output_dir)
@@ -242,11 +247,15 @@ def fetch_remote_index(
     remote_csv = f"/tmp/l2d-index-{run.name}.csv"  # noqa: S108
     local_csv = run / "remote-index.csv"
 
-    def run_ssh(args: list[str], desc: str) -> None:
+    def run_ssh(args: list[str], desc: str, *, allow_codes: tuple[int, ...] = (0,)) -> subprocess.CompletedProcess[str]:
         proc = subprocess.run(args, capture_output=True, text=True, check=False)
-        if proc.returncode != 0 or "Traceback" in proc.stderr:
-            console.err.print(f"[red]{desc} failed:[/red] {proc.stderr.strip()}")
+        if proc.returncode not in allow_codes or "Traceback" in proc.stderr:
+            console.err.print(
+                f"[red]{desc} failed (completed remote artifacts may remain"
+                f" on {host}):[/red] {proc.stderr.strip()}"
+            )
             raise typer.Exit(code=2)
+        return proc
 
     console.out.print(f"shipping indexer to {host}...")
     run_ssh(
@@ -254,10 +263,18 @@ def fetch_remote_index(
         "scp indexer",
     )
     console.out.print(f"running indexer on {host} against {root}...")
-    run_ssh(
+    # Remote exit 3 = completed with unreadable files; the CSV is complete
+    # (error rows included), so a multi-hour node-local index is NOT
+    # discarded (T042, contracts/cli.md exit codes).
+    remote_partial_exit = 3
+    remote = run_ssh(
         ["ssh", host, "python3", remote_script, root, remote_csv],
         "remote indexing",
+        allow_codes=(0, remote_partial_exit),
     )
+    remote_errors = remote.returncode == remote_partial_exit
+    if remote_errors:
+        console.err.print(f"[yellow]remote indexer:[/yellow] {remote.stderr.strip()}")
     console.out.print("repatriating index...")
     run_ssh(
         ["scp", "-q", f"{host}:{remote_csv}", local_csv.as_posix()],
@@ -265,7 +282,11 @@ def fetch_remote_index(
     )
     run_ssh(["ssh", host, "rm", remote_script, remote_csv], "remote cleanup")
 
-    frame = nas_index.load_nas_index(local_csv)
+    try:
+        frame = nas_index.load_nas_index(local_csv)
+    except (OSError, ValueError) as exc:
+        console.err.print(f"[red]cannot read repatriated index {local_csv}: {exc}[/red]")
+        raise typer.Exit(code=2) from exc
     table_path = outputs.write_table(frame, "remote_index", run)
     outputs.write_manifest(
         run,
@@ -273,7 +294,20 @@ def fetch_remote_index(
         row_counts={"remote_index": len(frame)},
         error_count=0,
     )
-    console.out.print(f"remote index: {table_path} ({len(frame)} entries)")
+    warning = (
+        "\n".join(line for line in remote.stderr.splitlines() if "unreadable" in line)
+        if remote_errors
+        else ""
+    )
+    summary = (
+        f"fetch-remote-index: {len(frame)} entries from {host}:{root}\n"
+        f"{warning}\n"
+        f"table: {table_path}"
+    ).strip() + "\n"
+    outputs.write_summary(summary, run)
+    console.out.print(summary)
+    if remote_errors:
+        raise typer.Exit(code=3)
 
 
 def main() -> None:
