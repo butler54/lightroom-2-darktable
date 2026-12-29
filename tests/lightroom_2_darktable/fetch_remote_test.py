@@ -1,0 +1,112 @@
+# SPDX-FileCopyrightText: 2025-present Chris Butler <chris@thebutlers.me>
+#
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for the node-local fetch-remote-index command (tasks.md T038)."""
+
+from __future__ import annotations
+
+import pathlib
+import subprocess
+from typing import Any
+
+import pandas as pd
+from typer.testing import CliRunner
+
+from lightroom_2_darktable import cli
+
+runner = CliRunner()
+
+GOOD_CSV = (
+    ",paths,extensions,file_name,directory,sha\n"
+    "3,/mnt/photos/a.jpg,jpg,a.jpg,/mnt/photos,aa\n"
+)
+
+
+def fake_run_factory(
+    scripts: list[tuple[int, str]],
+    on_call: Any = None,
+) -> tuple[Any, list[list[str]]]:
+    """Build a subprocess.run stand-in with scripted results per call.
+
+    Args:
+        scripts: (returncode, stderr) per call, in order.
+        on_call: Optional callback (call_index, args) before returning.
+
+    Returns:
+        Tuple of the fake callable and the recorded call list.
+    """
+    calls: list[list[str]] = []
+
+    def fake_run(args: list[str], **_kwargs: Any) -> Any:
+        calls.append(args)
+        code, stderr = scripts[len(calls) - 1]
+        if on_call is not None:
+            on_call(len(calls) - 1, args)
+        return subprocess.CompletedProcess(args=args, returncode=code, stdout="", stderr=stderr)
+
+    return fake_run, calls
+
+
+def test_fetch_remote_index_happy_path(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """T038: scp -> ssh (run) -> scp (back) -> ssh (cleanup), CSV to parquet."""
+
+    def on_call(index: int, args: list[str]) -> None:
+        # the third step (index 2) is the repatriating scp: materialize
+        # the CSV at the local destination.
+        if index == 2:
+            pathlib.Path(args[3]).write_text(GOOD_CSV, encoding="utf-8")
+
+    fake_run, calls = fake_run_factory(
+        [(0, ""), (0, ""), (0, ""), (0, "")], on_call=on_call
+    )
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    result = runner.invoke(
+        cli.app,
+        ["fetch-remote-index", "--host", "user@example", "--output-dir", str(tmp_path)],
+    )
+    assert result.exit_code == 0, result.output
+
+    # order: scp script, ssh run, scp csv back, ssh cleanup
+    prefixes = [call[0] for call in calls]
+    assert prefixes == ["scp", "ssh", "scp", "ssh"]
+    assert calls[1][2] == "python3"  # the indexer runs on the node itself
+    assert calls[1][1] == "user@example"
+
+    # the repatriated CSV became a parquet table in the run dir
+    runs = sorted((tmp_path / "runs").iterdir())
+    table = runs[-1] / "remote_index.parquet"
+    assert table.exists()
+    frame = pd.read_parquet(table)
+    assert len(frame) == 1
+    assert frame.iloc[0]["sha256"] == "aa"
+
+
+def test_fetch_remote_index_ssh_failure_exits_2(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """T038: a failed remote step exits 2 with a clear message."""
+    fake_run, calls = fake_run_factory([(0, ""), (1, "ssh: connect failed\n")])
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    result = runner.invoke(
+        cli.app,
+        ["fetch-remote-index", "--host", "user@example", "--output-dir", str(tmp_path)],
+    )
+    assert result.exit_code == 2
+    assert len(calls) == 2  # no further steps after the failure
+
+
+def test_fetch_remote_index_traceback_exits_2(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """T038: a zero-exit ssh whose stderr carries a traceback still fails."""
+    fake_run, _calls = fake_run_factory(
+        [(0, ""), (0, "Traceback (most recent call last): boom\n")]
+    )
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    result = runner.invoke(
+        cli.app,
+        ["fetch-remote-index", "--host", "user@example", "--output-dir", str(tmp_path)],
+    )
+    assert result.exit_code == 2

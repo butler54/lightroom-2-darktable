@@ -135,3 +135,51 @@ def test_qualify_corrupt_catalog_exits_2(tmp_path: pathlib.Path) -> None:
         ],
     )
     assert result.exit_code == 2
+
+
+def test_qualify_corrupt_nas_index_exits_2(
+    tmp_path: pathlib.Path, lrcat: pathlib.Path
+) -> None:
+    # T039: a corrupt-but-present nas CSV exits 2, not a pandas traceback.
+    index = _fake_index(tmp_path)
+    corrupt = tmp_path / "corrupt-nas.csv"
+    corrupt.write_text("paths;extensions;;broken;;columns;;\x00\x01")
+    result = runner.invoke(
+        cli.app,
+        [
+            "qualify",
+            "--index",
+            str(index),
+            "--catalog-path",
+            str(lrcat),
+            "--nas-index-path",
+            str(corrupt),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2
+
+
+def test_replicate_corrupt_nas_index_exits_2(
+    tmp_path: pathlib.Path, lrcat: pathlib.Path
+) -> None:
+    # T039: same boundary for replicate, with a parquet-flavored input.
+    index = _fake_index(tmp_path)
+    corrupt = tmp_path / "corrupt-nas.parquet"
+    corrupt.write_text("this is not a parquet file")
+    result = runner.invoke(
+        cli.app,
+        [
+            "replicate",
+            "--index",
+            str(index),
+            "--nas-index-path",
+            str(corrupt),
+            "--catalog-path",
+            str(lrcat),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2

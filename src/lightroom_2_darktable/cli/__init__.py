@@ -115,7 +115,11 @@ def qualify(
     except (sqlite3.DatabaseError, pd.errors.DatabaseError) as exc:
         console.err.print(f"[red]cannot read catalog {catalog_path}: {exc}[/red]")
         raise typer.Exit(code=2) from exc
-    nas = nas_index.load_nas_index(nas_path)
+    try:
+        nas = nas_index.load_nas_index(nas_path)
+    except (OSError, ValueError) as exc:
+        console.err.print(f"[red]cannot read nas index {nas_path}: {exc}[/red]")
+        raise typer.Exit(code=2) from exc
 
     run = outputs.new_run_dir(output_dir)
     tables = {
@@ -180,7 +184,11 @@ def replicate(
     except (sqlite3.DatabaseError, pd.errors.DatabaseError) as exc:
         console.err.print(f"[red]cannot read catalog {catalog_path}: {exc}[/red]")
         raise typer.Exit(code=2) from exc
-    nas = nas_index.load_nas_index(nas_path)
+    try:
+        nas = nas_index.load_nas_index(nas_path)
+    except (OSError, ValueError) as exc:
+        console.err.print(f"[red]cannot read nas index {nas_path}: {exc}[/red]")
+        raise typer.Exit(code=2) from exc
 
     result = replication.replication(nas, local_index, images)
     counts = replication.summarize(result)
