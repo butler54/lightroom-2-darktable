@@ -241,7 +241,9 @@ def replicate(
         run,
         inputs=manifest,
         row_counts={"replication": len(result)},
-        error_count=0,
+        # T049: unreadable-at-source rows are failures the manifest must
+        # record, mirroring the summary line (data-model.md manifest).
+        error_count=counts["unhashed-source"],
     )
     relevant = counts["replicated"] + counts["missing-locally"]
     summary = (
@@ -326,11 +328,13 @@ def fetch_remote_index(
         console.err.print(f"[red]cannot read repatriated index {local_csv}: {exc}[/red]")
         raise typer.Exit(code=2) from exc
     table_path = outputs.write_table(frame, "remote_index", run)
+    # T049: sha-less rows = files unreadable at the source node.
+    unhashed = int((frame["sha256"].isna() | ~frame["sha256"].astype(bool)).sum())
     outputs.write_manifest(
         run,
         inputs={"host": host, "root": root},
         row_counts={"remote_index": len(frame)},
-        error_count=0,
+        error_count=unhashed,
     )
     warning = (
         "\n".join(line for line in remote.stderr.splitlines() if "unreadable" in line)
