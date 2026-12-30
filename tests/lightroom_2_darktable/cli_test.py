@@ -378,3 +378,6 @@ def test_replicate_summary_counts_unreadable_at_source(
     runs = sorted((tmp_path / "runs").iterdir())
     summary = (runs[-1] / "summary.txt").read_text()
     assert "unreadable at source: 1" in summary
+    # T049: the machine-readable provenance carries the same count
+    manifest = json.loads((runs[-1] / "manifest.json").read_text())
+    assert manifest["error_count"] == 1
