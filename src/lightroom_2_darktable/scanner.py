@@ -33,6 +33,7 @@ COLUMNS = [
     "mtime",
     "readable",
     "excluded_dir_match",
+    "lightroom_internal",
     "error",
 ]
 
@@ -40,6 +41,10 @@ _HASH_CHUNK = 1024 * 1024
 # ray.wait batch size and progress-report cadence (every ~10k files).
 _RAY_WAIT_BATCH = 1000
 _PROGRESS_EVERY = 10000
+# Lightroom internal stores: preview/index data, never real images
+# (owner clarification 2027-01-01). Pruned from the walk; one auditable
+# row is recorded per store directory.
+LRDATA_SUFFIXES = (".lrdata", ".lrcat-data")
 
 
 def _hash_file(path: str) -> tuple[str, str | None, str | None]:
@@ -137,8 +142,17 @@ def scan_volume(root: pathlib.Path) -> pd.DataFrame:
             "mtime": None,
             "readable": None,
             "excluded_dir_match": constants.excluded_dir_match(path_str),
+            "lightroom_internal": False,
             "error": None,
         }
+
+    def record_internal_store(dir_path: str) -> None:
+        # T051: one auditable row per pruned Lightroom store directory.
+        record = base_record(dir_path, pathlib.Path(dir_path).name)
+        record["lightroom_internal"] = True
+        record["readable"] = True
+        record["extension_class"] = "other"
+        records.append(record)
 
     def record_dir_error(err: OSError) -> None:
         # spec Edge Case: an unreadable directory MUST be recorded/counted
@@ -151,7 +165,15 @@ def scan_volume(root: pathlib.Path) -> pd.DataFrame:
         record["error"] = str(err)
         records.append(record)
 
-    for dirpath, _dirnames, filenames in os.walk(root, onerror=record_dir_error):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=record_dir_error):
+        # T051: Lightroom internal stores hold only previews — prune them
+        # from the walk (no hashing) but record each store directory.
+        internal = [
+            name for name in dirnames if name.endswith(LRDATA_SUFFIXES)
+        ]
+        for name in internal:
+            record_internal_store((pathlib.Path(dirpath) / name).as_posix())
+        dirnames[:] = [name for name in dirnames if name not in internal]
         for filename in filenames:
             full = pathlib.Path(dirpath) / filename
             path_str = full.as_posix()
