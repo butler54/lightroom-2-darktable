@@ -23,7 +23,7 @@
 
 ### Session 2027-01-01
 
-- Additional input: `*.lrdata` folders (Smart Previews, Previews, Helper) and `*.lrcat-data` are Lightroom internal index/metadata stores that hold only previews — never real images (owner clarification). The scanner MUST prune them from the walk (no hashing of preview DNGs) while recording one auditable row per store directory; content qualification (unknown-to-Lightroom, duplicates, companions) MUST never treat their contents as photo content.
+- Additional input: `*.lrdata` folders (Smart Previews, Previews, Helper) and `*.lrcat-data` are Lightroom internal index/metadata stores that hold only previews — never real images (owner clarification). The scanner AND the node-local remote indexer (FR-013/R12) MUST prune them from the walk (no hashing of preview DNGs) — the scanner records one auditable row per store directory; content qualification (unknown-to-Lightroom, duplicates, companions, replication) MUST never treat their contents as photo content.
 
 ## User Scenarios & Testing *(mandatory)*
 
