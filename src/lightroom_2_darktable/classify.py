@@ -238,7 +238,7 @@ class ClassificationResult:
         Returns:
             Mapping of bucket number to assignment count.
         """
-        counts = {bucket: 0 for bucket in BUCKETS}
+        counts = dict.fromkeys(BUCKETS, 0)
         for assignment in self.assignments:
             counts[assignment.bucket] += 1
         return counts
@@ -301,10 +301,6 @@ def classify_known_files(
         The :class:`ClassificationResult` with one
         :class:`BucketAssignment` per known file.
 
-    Raises:
-        ValueError: A frame is missing required columns, a remote
-            population is not ``nas``/``donnager``, or a row has no
-            usable path.
     """
     rules = list(exclusion_rules)
     local_frame = _validate_frame(local, SOURCE_LOCAL)
@@ -373,20 +369,12 @@ def classify_known_files(
         applied = bucket23.apply_rule(bucket23_rule, [known.path for known in pending])
         decisions = {decision.path: decision for decision in applied.assignments}
 
-    assignments: list[BucketAssignment] = []
-    for known in local_known:
-        assignments.append(_local_assignment(known, bucket23_rule, decisions))
-    for known in remote_known:
-        assignments.append(
-            _remote_assignment(known, rules, local_by_identity, local_stems)
-        )
+    assignments: list[BucketAssignment] = [_local_assignment(known, bucket23_rule, decisions) for known in local_known]
+    assignments.extend(_remote_assignment(known, rules, local_by_identity, local_stems) for known in remote_known)
     populations = [SOURCE_LOCAL_DISPLAY, *remote_frames.keys()]
-    for reference in unmatched_refs:
-        assignments.append(
-            _reference_assignment(
+    assignments.extend(_reference_assignment(
                 reference, rules, remote_by_rendering, remote_by_filename, populations
-            )
-        )
+            ) for reference in unmatched_refs)
     return ClassificationResult(
         assignments=tuple(assignments),
         bucket23_blocked=blocked,
@@ -693,8 +681,7 @@ def _validate_remote(
         The validated mapping, in input order.
 
     Raises:
-        ValueError: A population name is not ``nas``/``donnager`` or a
-            frame is missing required columns.
+        ValueError: A population name is not ``nas``/``donnager``, or a frame is missing required columns.
     """
     if remote is None:
         return {}
@@ -723,12 +710,10 @@ def _scoped_records(frame: pd.DataFrame, source: str) -> list[dict[str, object]]
     Returns:
         Row mappings with a ``source`` key added.
 
-    Raises:
-        ValueError: A row has no usable path.
     """
     records: list[dict[str, object]] = []
     for record in frame.to_dict("records"):
-        row: dict[str, object] = dict(record)
+        row = {str(key): value for key, value in record.items()}
         if _text(row.get("extension_class")) not in IN_SCOPE_CLASSES:
             continue
         row["source"] = source

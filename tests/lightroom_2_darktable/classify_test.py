@@ -469,7 +469,7 @@ def test_bucket4_is_the_minimum_viable_set_with_candidate_paths(
         assert isinstance(candidates, list)
         assert candidates
         for candidate in candidates:
-            assert candidate["source"] in ("nas", "donnager")
+            assert candidate["source"] in {"nas", "donnager"}
             assert candidate["path"].startswith(("/mnt/", "/home/"))
     # the nas + donnager copies dedupe into one known file with both
     # paths as candidate sources
@@ -626,7 +626,7 @@ def test_empty_inputs_yield_empty_result(
     empty = _frame([])
     result = classify.classify_known_files([], empty, {}, (), approved_rule)
     assert result.assignments == ()
-    assert result.bucket_counts == {bucket: 0 for bucket in range(1, 9)}
+    assert result.bucket_counts == dict.fromkeys(range(1, 9), 0)
     assert result.bucket23_blocked is False
 
 
@@ -643,7 +643,7 @@ def test_unknown_remote_source_is_rejected(
     approved_rule: bucket23.Bucket23Rule,
 ) -> None:
     """Remote populations are the data-model sources (nas/donnager)."""
-    with pytest.raises(ValueError, match="nas.*donnager"):
+    with pytest.raises(ValueError, match=r"nas.*donnager"):
         classify.classify_known_files(
             [],
             _frame([]),
