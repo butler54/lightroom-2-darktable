@@ -20,6 +20,10 @@
 - Q: How authoritative are the notebook exclusions? → A: Apply them as hard first-pass rules, extracted into `config/` as declarative YAML with provenance (notebook, cell), accompanied by a report of exactly what each rule excludes so individual rules can be audited or retired.
 - Q: How are the ~40 catalog-missing primaries found? → A: Candidates by filename + directory + EXIF capture date; acceptance by representative visual comparison per group (interactive), never by filename alone; accepted candidates are staged for copy to the catalog's exact expected path for Lightroom relinking.
 - Q: Is "missing on the nas" a concept? → A: No. Nothing is retired or declared missing on the remotes. The goal is a known-good state on /Volumes/photos-new; the remotes are sources for filling gaps and future backup targets.
+- Q: Beyond classifying and reporting, which actions does this feature itself perform? → A: The feature copies only confirmed missing-primary candidates (FR-009/FR-010). Buckets 3 and 4 are classify-and-report only — the owner performs any Lightroom imports and any backfill copies; the feature never imports into Lightroom.
+- Q: What counts as a "known file" for the 100%-classification target (SC-001)? → A: The union of consolidated.lrcat references ∪ local disk index ∪ nas index ∪ donnager index, deduplicated by content identity; every member receives exactly one bucket assignment.
+- Q: Files absent from photos-new with no copy anywhere on any remote (never backed up) have no valid bucket — which bucket? → A: A new bucket 8, "known missing everywhere" — recorded and reported, a terminal state that counts as classified (satisfies SC-001), is not bucket 7, and is explicitly excluded from the minimum viable set (bucket 4). Unresolvable missing-primary decisions also land in bucket 8.
+- Additional input: Scope is images and movies only (Lightroom-manageable content). Non-image files are immediately discarded from consideration; XMP sidecars are ignored. "Immediately discarded" means excluded from the feature's universe — NOT deleted from disk (Constitution IV unaffected) and NOT bucket 5 (bucket 5 is a photo-level human discard decision; this is a scope exclusion). Non-image files never become known files and never enter bucket assignment. XMP sidecars are excluded from the universe and from all bucket/duplicate/companion analysis. Documented taxonomy default (owner may override): images (jpg, tif, tiff, png, heic, bmp, gif, jpeg, hdr), raw (cr2, arw, dng), `psd` (Lightroom-manageable image), and movies (mov, m4v, avi) are IN scope; `ai`, `pano` (the notebook's "metadata companions"), `zip` archives, documents, and other non-image files are OUT of scope; `xmp` ignored. Movie identity uses the existing SHA-256 byte hash — the metadata-stripped content hash (FR-001) applies to image formats only.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -61,10 +65,14 @@ Delivers value on its own: a trustworthy identity index.
    is built, **Then** it is not re-hashed and its existing match is
    reused.
 
-### User Story 2 - Seven-bucket classification of the consolidated state (Priority: P1)
+### User Story 2 - Eight-bucket classification of the consolidated state (Priority: P1)
 
-Chris classifies every known file into exactly one of seven buckets with
-the goal of driving bucket 7 (unknown) to zero:
+Chris classifies every known file into exactly one of eight buckets with
+the goal of driving bucket 7 (unknown) to zero. The known-file universe
+is IMAGES AND MOVIES ONLY — content Lightroom can manage. Non-image,
+non-movie files and XMP sidecars are excluded from the universe entirely
+and are never bucketed (this is a scope exclusion, not bucket 5, and
+nothing is deleted from disk — Constitution IV):
 
 1. **Correctly in consolidated Lightroom**: referenced by
    `consolidated.lrcat` and present on `/Volumes/photos-new`.
@@ -75,23 +83,35 @@ the goal of driving bucket 7 (unknown) to zero:
    disk, absent from the catalog, and classified as needing import.
 1. **Not on disk, should come to photos-new (minimum viable set)**: no
    content copy on photos-new, not re-derivable from a local original;
-   remote copies are staged candidates.
+   remote copies are candidate sources for the owner to act on.
 1. **Not on disk, marked discard**: no copy on photos-new, covered by a
    declarative exclusion rule.
 1. **Not on disk, duplicate**: no copy on photos-new but content-equivalent
    to a file in buckets 1–3.
 1. **Unknown**: must be reviewed and driven to zero.
+1. **Known missing everywhere**: absent from photos-new and no copy on
+   any remote (e.g., a catalog reference that was never backed up
+   anywhere). Recorded and reported, but never actionable — no copy is
+   possible. A terminal state: it IS classified (satisfies the SC-001
+   100% bar) and it is NOT bucket 7, so it does not block the
+   unknown-zero goal. Explicitly excluded from the minimum viable set
+   (bucket 4), whose members all have a candidate source path.
 
 Bucket 4 is the minimum viable set for future backup; buckets 5 and 6
 require no copy. Remote files are never described as "missing" — they are
-evidence and candidate sources only.
+evidence and candidate sources only. Bucket 8 is not "missing" either —
+it is "known missing everywhere", a recorded, terminal disposition. This
+feature is classify-and-report
+for buckets 2–6 and 8: it copies only confirmed missing-primary candidates
+(FR-009/FR-010) and performs no other transfers, no backfill copies, and
+no Lightroom imports — those are owner-executed.
 
 **Why this priority**: This is the deliverable the whole exercise exists
 for — a defensible known-good state and a minimal, actionable transfer
 list.
 
 **Independent Test**: On a fixture library with one file in each bucket,
-the classification assigns all seven correctly and reports bucket 4 as
+the classification assigns all eight correctly and reports bucket 4 as
 the minimum viable set. Delivers value on its own: a complete,
 reproducible account of the library.
 
@@ -117,6 +137,10 @@ reproducible account of the library.
    bucket 6.
 1. **Given** a file matching no rule, **When** classification runs,
    **Then** it is bucket 7 and appears in the unknowns report.
+1. **Given** a file absent from photos-new with no copy on any remote and
+   no owner discard decision, **When** classification runs, **Then** it is
+   bucket 8 — reported as its own bucket, excluded from the minimum viable
+   set, and never staged for copy.
 
 ### User Story 3 - Recover the catalog-missing primaries (Priority: P2)
 
@@ -141,6 +165,10 @@ path. Delivers value on its own: the missing-primaries report.
 1. **Given** a missing catalog entry, **When** heuristics run, **Then**
    candidate remote files are found by filename and directory
    (36 of 40 in the baseline have a same-named remote candidate).
+1. **Given** a missing catalog entry with no candidate anywhere and an
+   owner decision that it is unresolvable, **When** classification
+   runs, **Then** it is bucket 8 (known missing everywhere), reported
+   as its own bucket, and never staged.
 1. **Given** a candidate group, **When** review is presented, **Then** a
    representative visual comparison is shown for the group, never a
    filename-only auto-accept.
@@ -178,7 +206,11 @@ auditable exclusion policy.
 
 - What happens when metadata stripping encounters an unsupported or
   damaged container? The file is reported as `hash-error` and falls into
-  bucket 7 (unknown) rather than being silently skipped.
+  bucket 7 (unknown) rather than being silently skipped. This applies
+  only to in-scope image formats (JPEG, TIFF, PNG, DNG, CR2, ARW and
+  other in-scope images); movies are not content-hashed (see
+  Assumptions), and non-image files/XMP sidecars are never hashed or
+  bucketed — they are excluded from the universe entirely.
 - What happens when a RAW and its export exist but the RAW's metadata
   was updated by Lightroom? Both remain distinct files (not duplicates
   under the identity rule); the RAW is still coverage-eligible.
@@ -188,12 +220,18 @@ auditable exclusion policy.
 - What happens when a bucket-4 candidate on a remote is unreadable? The
   candidate is reported with an `unreadable-source` flag and is not
   staged; it remains visible in the minimum viable set until a readable
-  copy is found or the owner marks it discarded.
+  copy is found, the owner marks it discarded, or no readable copy exists
+  anywhere — in which case it is recorded as bucket 8 (known missing
+  everywhere) and leaves the minimum viable set.
 - What happens when the owner approves a bucket 2/3 rule change? The
   affected files are reclassified deterministically; previous rule
   versions remain in config history.
-- What happens when a file matches no rule and no candidate exists?
-  It stays in bucket 7 and blocks the "unknown zero" completion signal.
+- What happens when a file matches no rule and no candidate exists
+  anywhere (photos-new, nas, donnager)? It is bucket 8 (known missing
+  everywhere) once recorded — reported as its own bucket, never staged.
+  Bucket 7 is reserved for files whose disposition is genuinely unknown
+  and still requires owner review; bucket 7 membership blocks the
+  "unknown zero" completion signal, bucket 8 does not.
 
 ## Requirements *(mandatory)*
 
@@ -212,12 +250,27 @@ auditable exclusion policy.
   rule from the actual directory trees and present it for owner approval;
   no file may be assigned to bucket 2 or 3 under an unapproved rule.
 - **FR-005**: The system MUST classify every known file into exactly one
-  bucket (1–7) defined by the approved rules, and MUST report bucket 7
+  bucket (1–8) defined by the approved rules, and MUST report bucket 7
   membership; bucket 7 completion requires zero unclassified files.
+  Bucket 8 (known missing everywhere) is a valid terminal assignment for
+  files absent from photos-new with no copy on any remote; it counts as
+  classified and does NOT block the unknown-zero goal.
+  "Known file" means the union of consolidated.lrcat references ∪ the
+  local disk index ∪ the nas index ∪ the donnager index, deduplicated by
+  content identity — restricted to IMAGES AND MOVIES (content Lightroom
+  can manage). Non-image, non-movie files (e.g., zip archives, documents,
+  `ai`, `pano`) and XMP sidecars are excluded from the universe before
+  bucketing and receive NO bucket assignment; `psd` is treated as an
+  in-scope image; `mov`, `m4v`, `avi` are in scope as movies. Every
+  member of the in-scope subset receives exactly one bucket assignment.
 - **FR-006**: The system MUST compute the minimum viable set (bucket 4)
   as: no content copy on photos-new AND not re-derivable from a local
   original; re-derivable exports of safe originals are excluded and
-  reported separately.
+  reported separately. Bucket 4 is report-only: the feature MUST NOT
+  copy bucket-4 files to photos-new; it reports the minimum viable set
+  with candidate source paths for the owner to act on. Bucket 8 members
+  are excluded from bucket 4 by definition — they have no candidate
+  source path on any remote.
 - **FR-007**: The system MUST extract notebook exclusions into
   declarative YAML files under `config/` with provenance (notebook,
   cell, rationale), applied as hard first-pass rules.
@@ -243,6 +296,10 @@ auditable exclusion policy.
   same inputs and rule version produce equivalent outputs.
 - **FR-015**: XMP sidecar management is out of scope; the feature MUST
   NOT alter or depend on XMP sidecars beyond noting their presence.
+  Furthermore, XMP sidecars are excluded from the known-file universe
+  entirely — they receive no bucket assignment and no
+  duplicate/companion analysis; the earlier feature-001 companion
+  analysis is NOT inherited by this feature.
 - **FR-016**: Removing duplicates from the Lightroom catalog is out of
   scope and MUST NOT be performed.
 
@@ -251,12 +308,16 @@ auditable exclusion policy.
 - **ContentHash**: metadata-stripped hash of image-data bytes, per
   supported format; the identity key for bucket 6 and for the
   minimum viable set.
-- **FileRecord**: one row per indexed file (local, nas, donnager) — path,
+- **FileRecord**: one row per indexed file (local, nas, donnager) that
+  is an in-scope image or movie — path,
   name, directory, extension, extension class, sha256, content hash,
-  source flags, unreachable/unhashable flags.
-- **BucketAssignment**: one row per known file — bucket (1–7), rule id
+  source flags, unreachable/unhashable flags. Non-image files and XMP
+  sidecars are not indexed as known files for bucketing.
+- **BucketAssignment**: one row per known file — bucket (1–8, where 8 is
+  known missing everywhere), rule id
   authorizing the assignment, evidence (catalog reference, content
-  hash, candidate path, EXIF capture date).
+  hash, candidate path, EXIF capture date). For bucket 8 the evidence
+  field records the absence check across photos-new, nas, and donnager.
 - **ExclusionRule**: declarative YAML rule with provenance (notebook,
   cell), matcher (path prefix, extension, etc.), and enabled flag.
 - **Bucket23Rule**: the owner-approved mapping used to split on-disk
@@ -272,11 +333,19 @@ auditable exclusion policy.
 
 ### Measurable Outcomes
 
-- **SC-001**: 100% of known files receive exactly one bucket assignment;
-  bucket 7 reaches zero before the feature is considered complete.
+- **SC-001**: 100% of known files — the IMAGE/MOVIE SUBSET of the union
+  of consolidated.lrcat references ∪ the local disk index ∪ the nas
+  index ∪ the donnager index, deduplicated by content identity —
+  receive exactly one bucket assignment; bucket 7 reaches zero before
+  the feature is considered complete. The denominator excludes
+  non-image, non-movie files and XMP sidecars (scope exclusion, not
+  bucket 5). Bucket 8 (known missing everywhere) assignments count
+  toward the 100% bar and are reported as their own bucket.
 - **SC-002**: The minimum viable set (bucket 4) contains only files with
   no copy on photos-new that are not re-derivable from a local
   original; every member has a candidate source path on a remote.
+  Bucket 8 (recorded no-source-anywhere files) is explicitly excluded
+  from the minimum viable set and never has a candidate path.
 - **SC-003**: The metadata-stripped hash matches files whose only
   difference is metadata (verified by the wedding-cataloged spot-check
   fixture: 3 same-named JPG pairs, differing only in embedded XMP, all
@@ -287,8 +356,9 @@ auditable exclusion policy.
 - **SC-005**: Every bucket-5 assignment cites an enabled declarative
   rule id; the exclusion audit reports per-rule counts.
 - **SC-006**: Every catalog-missing primary group resolves to either a
-  staged confirmed copy at the exact catalog path or an explicit
-  owner-recorded decision (unresolvable/discard).
+  staged confirmed copy at the exact catalog path or an owner-recorded
+  decision (unresolvable/discard), which assigns bucket 8 (known
+  missing everywhere).
 - **SC-007**: No source file is modified, moved, or deleted during any
   run (catalog and source files byte-identical before/after).
 - **SC-008**: Re-running the full classification on unchanged inputs
@@ -297,8 +367,9 @@ auditable exclusion policy.
   from recorded evidence (catalog reference, rule id, or candidate
   path) — zero "because the tool said so" rows.
 - **SC-010**: The 40-entry missing-primaries baseline is fully
-  adjudicated (resolved or explicitly deferred) before feature
-  completion.
+  adjudicated before feature completion: each entry is either resolved
+  (staged confirmed copy at the exact catalog path) or assigned bucket 8
+  via an explicit owner-recorded decision (unresolvable/discard).
 
 ## Assumptions
 
@@ -307,7 +378,23 @@ auditable exclusion policy.
   the sole Lightroom authority (constitution Principle I); old catalogs
   in `Old Lightroom Catalogs/` stay out of scope.
 - XMP sidecars and Lightroom-catalog duplicate removal are out of scope
-  (explicit owner exclusions).
+  (explicit owner exclusions). XMP sidecars are moreover excluded from
+  the known-file universe entirely — ignored, never bucketed, never
+  hashed, never analyzed as duplicates/companions in this feature.
+- The known-file universe is IMAGES AND MOVIES ONLY — content
+  Lightroom can manage. In scope: images (jpg, tif, tiff, png, heic,
+  bmp, gif, jpeg, hdr), raw (cr2, arw, dng), `psd` (Lightroom-manageable
+  image), and movies (mov, m4v, avi). Out of scope and excluded from the
+  universe before bucketing: `ai` and `pano` (the notebook's "metadata
+  companions"), `zip` archives, documents, and all other non-image
+  files. "Non-image files are immediately discarded" means excluded from
+  consideration — nothing is deleted from disk (Constitution IV), and
+  this scope exclusion is NOT bucket 5. This taxonomy default is
+  documented for the owner to override (one-line config/rule change).
+- Movie identity for bucket 4/6/8 uses the existing SHA-256 byte hash;
+  the metadata-stripped content hash (FR-001) applies to image formats
+  only. Metadata-tolerant video identity, if ever wanted, is a rule
+  change, not silent scope growth.
 - The notebook directory is
   `lightroom-darktable-donnager-development/` (the earlier
   `../arktable-donnager-development` reference resolved to this in-repo
