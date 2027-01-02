@@ -113,7 +113,7 @@ def build_content_hash_index(
     matched = set(matched_shas)
     hashes: list[str | None] = []
     statuses: list[str | None] = []
-    records: list[dict[str, object]] = frame.to_dict("records")
+    records = frame.to_dict("records")
     for record in records:
         extension_class = record.get("extension_class")
         class_name = str(extension_class) if extension_class is not None else ""

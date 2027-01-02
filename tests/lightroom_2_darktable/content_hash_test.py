@@ -170,7 +170,7 @@ def _first_scan_offset(data: bytes) -> int:
     marker = data.find(b"\xff\xda", 2)
     assert marker >= 0
     (length,) = struct.unpack(">H", data[marker + 2 : marker + 4])
-    return marker + 2 + length
+    return marker + 2 + int(length)
 
 
 def _progressive_jpeg(*, between_scans: bytes = b"", fill: bytes = b"") -> bytes:
