@@ -98,9 +98,9 @@ REMOTE_SOURCES = ("nas", "donnager")
 # The photos-new population as named in bucket-8 absence evidence.
 SOURCE_LOCAL_DISPLAY = "photos-new"
 
-# The image/movie universe (FR-005): everything else is excluded from
-# the universe entirely and never bucketed.
-IN_SCOPE_CLASSES = frozenset({"image", "raw", "movie"})
+# Compatibility alias for callers that import the in-scope class universe
+# from classify; the canonical definition lives in constants.
+IN_SCOPE_CLASSES = constants.IN_SCOPE_CLASSES
 
 # Minimum FileRecord columns the classifier dereferences; wrong-shape
 # frames are a ValueError (exit 2 at the CLI boundary, matching
@@ -714,7 +714,7 @@ def _scoped_records(frame: pd.DataFrame, source: str) -> list[dict[str, object]]
     records: list[dict[str, object]] = []
     for record in frame.to_dict("records"):
         row = {str(key): value for key, value in record.items()}
-        if _text(row.get("extension_class")) not in IN_SCOPE_CLASSES:
+        if _text(row.get("extension_class")) not in constants.IN_SCOPE_CLASSES:
             continue
         row["source"] = source
         records.append(row)
@@ -778,7 +778,7 @@ def _in_scope_reference(reference: str) -> bool:
         True when the reference is an in-scope image/movie.
     """
     extension = pathlib.PurePosixPath(reference).suffix.lstrip(".").lower()
-    return constants.classify_extension(extension) in IN_SCOPE_CLASSES
+    return constants.classify_extension(extension) in constants.IN_SCOPE_CLASSES
 
 
 def _stem_key(path: str) -> tuple[str, str]:

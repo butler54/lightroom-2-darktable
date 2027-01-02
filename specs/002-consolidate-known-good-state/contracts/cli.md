@@ -76,9 +76,11 @@ l2d classify [--catalog-path PATH] [--index PATH] [--nas-index PATH]
 ```
 
 - Inputs: consolidated catalog, local index, nas index, optional
-  donnager index, `config/*.yaml` exclusion rules (default `config/`),
-  and the owner-approved `config/bucket23.yaml` (default
-  `--bucket23 config/bucket23.yaml`).
+  donnager index, the exclusion rules (default
+  `--rules-dir config/exclusions.yaml`, the rules file itself — a
+  directory may be passed explicitly, in which case every `*.yaml`
+  entry in it must be a rules file), and the owner-approved
+  `config/bucket23.yaml` (default `--bucket23 config/bucket23.yaml`).
 - **Fails closed (exit 2)**: a missing or draft (`approved_by: null`)
   bucket-2/3 rule blocks classification before any assignment — files
   requiring the rule stay unclassified rather than misassigned
@@ -150,7 +152,14 @@ l2d exclusions audit [--rules-dir PATH] [--index PATH]
 
 - Reports per-rule affected counts and samples across the local index
   (the rules are hard first-pass exclusions for classification) into
-  `reports/exclusions-audit.md`.
+  `reports/exclusions-audit.md`. `--rules-dir` defaults to
+  `config/exclusions.yaml` (the rules file itself); a directory may be
+  passed explicitly, in which case every `*.yaml` entry in it must be a
+  rules file. Only in-scope image/raw/movie rows are audited (FR-005);
+  metadata and other rows (e.g. `.DS_Store`) are never exclusion
+  candidates. The report-writer API requires both the `path` and
+  `extension_class` columns: path-only frames are rejected rather than
+  audited without the FR-005 scope.
 
 ## Existing commands reused
 

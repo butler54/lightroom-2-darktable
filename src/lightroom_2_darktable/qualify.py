@@ -14,7 +14,6 @@ import pandas as pd
 from lightroom_2_darktable import constants
 
 SIDECAR_CLASSES = {"image", "raw"}
-CONTENT_CLASSES = {"image", "raw", "movie"}
 # A duplicate group needs at least two known copies (data-model.md duplicates).
 MIN_DUPLICATE_GROUP = 2
 
@@ -50,7 +49,7 @@ def unknown_to_lightroom(images: pd.DataFrame, index: pd.DataFrame) -> pd.DataFr
         not any catalog ``full_path``.
     """
     known = set(images["full_path"])
-    content = index[index["extension_class"].isin(CONTENT_CLASSES)]
+    content = index[index["extension_class"].isin(constants.IN_SCOPE_CLASSES)]
     return content[~content["path"].isin(known)].reset_index(drop=True)
 
 

@@ -451,6 +451,54 @@ rules:
     enabled: false
 """
 
+# Minimal-but-valid non-rule config documents (issue #93): a normal
+# ``config/`` directory holds these alongside the rules file, and the
+# strict directory loader would reject them as rule documents.
+TAXONOMY_YAML = """\
+version: 1
+provenance:
+  fixture: tests/lightroom_2_darktable/cli_test.py
+extension_classes:
+  image: [jpg, jpeg]
+  raw: [arw, cr2]
+  movie: [mov]
+  metadata: [xmp]
+out_of_scope: []
+lightroom_internal:
+  store_suffixes: [.lrdata]
+"""
+
+PATH_MAPPINGS_YAML = """\
+version: 1
+provenance:
+  fixture: tests/lightroom_2_darktable/cli_test.py
+mappings:
+  /mnt/photos: /Volumes/photos-new
+"""
+
+
+def _write_config_dir(tmp_path: pathlib.Path) -> pathlib.Path:
+    """Write a normal feature-002 ``config/`` directory (issue #93).
+
+    Holds the exclusion rules file plus the non-rule documents
+    (taxonomy, path-mappings) and a draft bucket-2/3 rule, matching a
+    repo config after ``l2d bucket23 propose``.
+
+    Args:
+        tmp_path: pytest tmp_path fixture root (the config dir is
+            ``<tmp_path>/config``).
+
+    Returns:
+        The config directory path.
+    """
+    config = tmp_path / "config"
+    config.mkdir(exist_ok=True)
+    (config / "exclusions.yaml").write_text(EXCLUSION_RULES_YAML)
+    (config / "taxonomy.yaml").write_text(TAXONOMY_YAML)
+    (config / "path-mappings.yaml").write_text(PATH_MAPPINGS_YAML)
+    (config / "bucket23.yaml").write_text(DRAFT_BUCKET23_YAML)
+    return config
+
 
 def _record(
     path: str,
@@ -1451,6 +1499,74 @@ def test_exclusions_audit_writes_report(
     # enabled rule: 2 affected files; disabled rule: reported, not applied
     assert "Affected files: 2" in text
     assert "Would affect: 1" in text
+
+
+def test_exclusions_audit_defaults_read_rules_file_only(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #93: default --rules-dir is config/exclusions.yaml.
+
+    A normal config/ (taxonomy, path-mappings, draft bucket23) parses:
+    the audit reads the rules file specifically instead of requiring
+    every config/*.yaml to be a rule document.
+    """
+    monkeypatch.chdir(tmp_path)  # relative config/ and reports/ land here
+    _write_config_dir(tmp_path)
+    index = _index_parquet(
+        tmp_path / "index.parquet",
+        [
+            _record("/mnt/photos/bron-old/img.jpg", "image"),
+            _record("/mnt/photos/bron-old/legacy.arw", "raw", extension="arw"),
+            _record("/mnt/photos/bron-old/.DS_Store", "metadata", extension=""),
+            _record("/mnt/photos/chris-old/legacy.jpg", "image"),
+            _record("/mnt/photos/2020/keep.jpg", "image"),
+        ],
+    )
+    result = runner.invoke(cli.app, ["exclusions", "audit", "--index", str(index)])
+    assert result.exit_code == 0, result.output
+    report = tmp_path / "reports" / "exclusions-audit.md"
+    text = report.read_text()
+    assert "excluded-dirs" in text
+    # in-scope universe only: the .DS_Store row is not an exclusion
+    # candidate (FR-005), so it lands in no total, count, or sample
+    assert "Files audited: 4" in text
+    assert "Affected files: 2" in text
+    assert "/mnt/photos/bron-old/.DS_Store" not in text
+
+
+def test_classify_defaults_reach_bucket23_approval_gate(
+    tmp_path: pathlib.Path,
+    tree: pathlib.Path,
+    lrcat: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #93: classify with defaults parses a normal config dir.
+
+    The rules default (config/exclusions.yaml) loads cleanly next to
+    taxonomy/path-mappings files, so a draft bucket23.yaml fails on
+    the approval gate (exit 2, FR-004) — not on a config parse error.
+    """
+    monkeypatch.chdir(tmp_path)  # relative config/ and reports/ land here
+    index, nas, _ = _classify_inputs(tmp_path, tree)
+    _write_config_dir(tmp_path)
+    result = runner.invoke(
+        cli.app,
+        [
+            "classify",
+            "--index",
+            str(index),
+            "--catalog-path",
+            str(lrcat),
+            "--nas-index-path",
+            str(nas),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2, result.output
+    assert "not owner-approved" in _oneline(result.output)
+    assert "cannot read exclusion rules" not in _oneline(result.output)
 
 
 @pytest.mark.parametrize(

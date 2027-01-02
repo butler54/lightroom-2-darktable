@@ -62,20 +62,26 @@ def load_fixture_rules(tmp_path: Any) -> list[exclusions.ExclusionRule]:
     return exclusions.load_rules(rules_file)
 
 
-def index_frame(paths: tuple[str, ...]) -> pd.DataFrame:
+def index_frame(
+    paths: tuple[str, ...], classes: tuple[str, ...] | None = None
+) -> pd.DataFrame:
     """Build a FileRecord-shaped local index frame for the audit.
 
     Args:
         paths: Paths as seen at the source node.
+        classes: Optional per-row ``extension_class`` values; every row
+            is an ``image`` when omitted.
 
     Returns:
-        A dataframe with the FileRecord ``path`` column.
+        A dataframe with the FileRecord ``path`` and
+        ``extension_class`` columns.
     """
+    row_classes = list(classes) if classes is not None else ["image"] * len(paths)
     return pd.DataFrame({
         "path": list(paths),
         "sha256": [""] * len(paths),
         "extension": [".jpg"] * len(paths),
-        "extension_class": ["image"] * len(paths),
+        "extension_class": row_classes,
         "source": ["local"] * len(paths),
         "display_hint_path": [None] * len(paths),
     })
@@ -214,6 +220,48 @@ class TestExclusionsAudit:
             reporting.write_exclusions_audit(
                 load_fixture_rules(tmp_path),
                 pd.DataFrame({"sha256": []}),
+                tmp_path / reporting.EXCLUSIONS_AUDIT_REPORT,
+                provenance=provenance(),
+            )
+
+    def test_out_of_scope_rows_not_audited(self, tmp_path: Any) -> None:
+        """Metadata/other rows never count as exclusions (FR-005).
+
+        The index carries non-image rows (e.g. .DS_Store, XMP
+        sidecars); the audit universe is the image/raw/movie subset
+        only, so out-of-scope rows appear in no total, count, or
+        sample (issue #93).
+        """
+        written = reporting.write_exclusions_audit(
+            load_fixture_rules(tmp_path),
+            index_frame(
+                (
+                    "/mnt/photos/bron-old/img.jpg",
+                    "/mnt/photos/bron-old/raw.arw",
+                    "/mnt/photos/bron-old/vid.mov",
+                    "/mnt/photos/bron-old/.DS_Store",
+                    "/mnt/photos/bron-old/sidecar.xmp",
+                ),
+                classes=("image", "raw", "movie", "metadata", "other"),
+            ),
+            tmp_path / reporting.EXCLUSIONS_AUDIT_REPORT,
+            provenance=provenance(),
+        )
+        text = written.read_text()
+        # the universe is the three in-scope rows, not all five
+        assert "Files audited: 3" in text
+        # excluded-dirs matches every bron-old row; only the three
+        # in-scope rows are counted or sampled
+        assert "Affected files: 3" in text
+        assert "/mnt/photos/bron-old/.DS_Store" not in text
+        assert "sidecar.xmp" not in text
+
+    def test_missing_extension_class_column_raises(self, tmp_path: Any) -> None:
+        """A local index without an ``extension_class`` column fails."""
+        with pytest.raises(ValueError, match="extension_class"):
+            reporting.write_exclusions_audit(
+                load_fixture_rules(tmp_path),
+                pd.DataFrame({"path": ["/mnt/photos/keep.jpg"]}),
                 tmp_path / reporting.EXCLUSIONS_AUDIT_REPORT,
                 provenance=provenance(),
             )

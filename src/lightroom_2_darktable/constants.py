@@ -46,6 +46,11 @@ OUT_OF_SCOPE_EXTENSIONS = {"ai", "pano", "zip"}
 ARCHIVE_EXTENSIONS = {"zip"}
 
 CONTENT_EXTENSIONS = IMAGE_EXTENSIONS | RAW_EXTENSIONS | MOVIE_EXTENSIONS
+# FileRecord.extension_class values forming the in-scope known-file
+# universe (FR-005): images, raws, and movies. This is the class-level
+# counterpart of CONTENT_EXTENSIONS and the single definition shared by
+# classification, qualification, and reporting.
+IN_SCOPE_CLASSES = frozenset({"image", "raw", "movie"})
 # Feature-001 hashing/reporting set: content plus the report-only
 # companions above (out-of-scope files are flagged, never bucketed).
 RELEVANT_EXTENSIONS = (

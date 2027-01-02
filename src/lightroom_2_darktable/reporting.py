@@ -30,7 +30,7 @@ import typing
 
 import pandas as pd
 
-from lightroom_2_darktable import exclusions
+from lightroom_2_darktable import constants, exclusions
 from lightroom_2_darktable.__about__ import __version__
 from lightroom_2_darktable.primaries import GroupState
 
@@ -59,8 +59,11 @@ CANDIDATE_GROUP_COLUMNS = (
     "state",
     "staged_path",
 )
-# Required column of the local index frame audited for exclusions.
-INDEX_PATH_COLUMNS = ("path",)
+# Required columns of the local index frame audited for exclusions; the
+# ``extension_class`` column scopes the audit to the image/movie
+# universe (FR-005), so wrong-shape frames fail clearly instead of
+# auditing out-of-scope rows.
+INDEX_PATH_COLUMNS = ("path", "extension_class")
 
 MIN_BUCKET = 1
 MAX_BUCKET = 8
@@ -124,30 +127,40 @@ def write_exclusions_audit(
 
     Args:
         rules: Loaded ExclusionRule records.
-        index: Local index frame (FileRecord shape); only its ``path``
-            column is audited.
+        index: Local index frame (FileRecord shape) with both ``path``
+            and ``extension_class``; only in-scope image/raw/movie rows
+            (FR-005) are audited — metadata/other rows are never
+            exclusion candidates.
         destination: Report path (conventionally ``reports/``).
         provenance: Run provenance (e.g. :func:`run_provenance` output).
 
     Returns:
         Path of the written ``exclusions-audit.md``.
+
+    Raises:
+        ValueError: If ``index`` lacks ``path`` or ``extension_class``.
+            The latter is required so a path-only frame cannot silently
+            widen the audit beyond the FR-005 scope.
     """
     _require_columns(index, INDEX_PATH_COLUMNS, "local index frame")
-    paths = [str(path) for path in index["path"].tolist()]
+    scoped = index[index["extension_class"].isin(constants.IN_SCOPE_CLASSES)]
+    paths = [str(path) for path in scoped["path"].tolist()]
     audits = exclusions.audit_rules(rules, paths)
     lines = [
         "# Exclusions audit",
         "",
         "Per-rule affected counts and samples for the declarative",
         "exclusion rules (FR-008). Disabled rules are listed but never",
-        "applied (data-model.md ExclusionRule.enabled).",
+        "applied (data-model.md ExclusionRule.enabled). Only in-scope",
+        "image/raw/movie rows are audited (FR-005); metadata and other",
+        "rows (e.g. .DS_Store) are never exclusion candidates.",
         "",
     ]
     lines.extend(_provenance_block(provenance))
     lines.extend([
         "## Summary",
         "",
-        f"- Files audited: {len(paths)}",
+        f"- Files audited: {len(paths)} (in-scope image/raw/movie rows)",
         f"- Rules: {len(rules)} ({sum(1 for rule in rules if rule.enabled)} enabled,"
         f" {sum(1 for rule in rules if not rule.enabled)} disabled)",
         "",

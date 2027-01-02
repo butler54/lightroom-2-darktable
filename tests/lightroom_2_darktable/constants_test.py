@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the personal constants module (tasks.md T002)."""
 
-from lightroom_2_darktable import constants
+from lightroom_2_darktable import classify, constants
 
 
 def test_taxonomy_images() -> None:
@@ -33,6 +33,12 @@ def test_taxonomy_other() -> None:
     # no in-scope reporting class, so they classify as "other"
     assert constants.classify_extension("ai") == "other"
     assert constants.classify_extension("pano") == "other"
+
+
+def test_in_scope_classes_have_one_shared_definition() -> None:
+    # classify.IN_SCOPE_CLASSES remains a compatibility alias for callers
+    # (including primaries) that import the universe from classify.
+    assert classify.IN_SCOPE_CLASSES is constants.IN_SCOPE_CLASSES
 
 
 def test_scope_content_is_the_known_file_universe() -> None:
