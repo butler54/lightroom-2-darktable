@@ -667,17 +667,21 @@ def content_hash_remote(
         )
         raise typer.Exit(code=2)
     matched = _matched_shas(compare_index)
-    run = outputs.new_run_dir(output_dir)
     hasher_local = _PACKAGE_ROOT / "remote" / "content_hasher.py"
     parser_local = _PACKAGE_ROOT / "content_hash.py"
     _require_local_script(hasher_local, "remote content hasher")
     _require_local_script(parser_local, "content hash parser")
-    # These /tmp paths live on the REMOTE node, not locally (S108 false
-    # positive); the run-scoped names avoid collisions.
-    remote_hasher = f"/tmp/l2d-content-hasher-{run.name}.py"  # noqa: S108
-    remote_parser = f"/tmp/l2d-content-hash-{run.name}.py"  # noqa: S108
-    remote_matched = f"/tmp/l2d-matched-shas-{run.name}.txt"  # noqa: S108
-    remote_csv = f"/tmp/l2d-content-hash-{run.name}.csv"  # noqa: S108
+    run = outputs.new_run_dir(output_dir)
+    # The remote hasher locates its parser by the literal basename
+    # ``content_hash.py`` next to itself (or one directory up), so the
+    # shipped pair must keep those basenames. A per-run directory keeps
+    # concurrent runs isolated while preserving both names. These /tmp
+    # paths live on the REMOTE node, not locally.
+    remote_dir = f"/tmp/l2d-content-hash-{run.name}"
+    remote_hasher = f"{remote_dir}/content_hasher.py"
+    remote_parser = f"{remote_dir}/content_hash.py"
+    remote_matched = f"{remote_dir}/matched_shas.txt"
+    remote_csv = f"{remote_dir}/content_hashes.csv"
     local_matched = run / "matched_shas.txt"
     local_csv = run / "remote_content_hash.csv"
     local_matched.write_text(
@@ -685,6 +689,11 @@ def content_hash_remote(
     )
 
     console.out.print(f"shipping content-hash parser to {host}...")
+    _run_ssh(
+        ["ssh", host, "mkdir", remote_dir],
+        "create remote work directory",
+        host,
+    )
     _run_ssh(
         ["scp", "-q", hasher_local.as_posix(), f"{host}:{remote_hasher}"],
         "scp hasher",
@@ -729,7 +738,7 @@ def content_hash_remote(
         host,
     )
     _run_ssh(
-        ["ssh", host, "rm", remote_hasher, remote_parser, remote_matched, remote_csv],
+        ["ssh", host, "rm", "-r", remote_dir],
         "remote cleanup",
         host,
     )

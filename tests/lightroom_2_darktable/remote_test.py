@@ -226,6 +226,48 @@ def test_content_hasher_hashes_only_unmatched_remainder(
     assert rows[broken.as_posix()]["content_hash"] == ""
 
 
+def test_content_hasher_runs_from_shipped_layout(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Issue #102: the shipped basenames work without the source tree.
+
+    ``remote/content_hasher.py`` finds its parser one directory up when
+    run from the repository, which masks a bad shipped layout. Reproduce
+    the production per-run directory with literal
+    ``content_hasher.py``/``content_hash.py`` basenames and execute the
+    hasher there in isolation.
+    """
+    shipped_dir = tmp_path / "l2d-content-hash-run"
+    shipped_dir.mkdir()
+    hasher = shipped_dir / "content_hasher.py"
+    parser = shipped_dir / "content_hash.py"
+    hasher.write_bytes(HASHER.read_bytes())
+    parser.write_bytes(PARSER.read_bytes())
+
+    image = tmp_path / "image.jpg"
+    image.write_bytes((FIXTURES / "base.jpg").read_bytes())
+    index = _node_csv(
+        tmp_path / "node-index.csv",
+        [(image.as_posix(), "jpg", "00" * 32)],
+    )
+    matched = tmp_path / "matched.txt"
+    matched.write_text("", encoding="utf-8")
+    out_csv = tmp_path / "content-hashes.csv"
+
+    proc = subprocess.run(
+        [sys.executable, "-S", str(hasher), str(index), str(matched), str(out_csv)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    with out_csv.open(encoding="utf-8") as handle:
+        rows = {row["path"]: row for row in csv.DictReader(handle)}
+    assert rows[image.as_posix()]["status"] == "computed"
+    assert rows[image.as_posix()]["content_hash"] == ch.content_hash_file(image)
+
+
 def test_content_hasher_bad_inputs_exit_2(tmp_path: pathlib.Path) -> None:
     """Issue #89: usage errors and missing inputs exit 2."""
     missing = tmp_path / "missing.csv"
