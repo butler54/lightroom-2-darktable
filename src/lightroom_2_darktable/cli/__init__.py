@@ -92,6 +92,7 @@ _GROUP_COLUMNS = (
     "catalog_full_path",
     "catalog_id_local",
     "candidates",
+    "candidate_count",
     "representative_path",
     "state",
     "staged_path",
@@ -922,6 +923,7 @@ def _groups_frame(groups: list[prim.CandidateGroup]) -> pd.DataFrame:
             "candidates": json.dumps(
                 [dataclasses.asdict(candidate) for candidate in group.candidates]
             ),
+            "candidate_count": group.candidate_count,
             "representative_path": group.representative_path,
             "state": group.state.value,
             "staged_path": group.staged_path,
@@ -956,6 +958,9 @@ def _groups_from_frame(frame: pd.DataFrame) -> list[prim.CandidateGroup]:
                 )
                 for record in json.loads(candidates_text)
             ]
+            # Older state parquets predate the candidate_count column
+            # (issue #95); a missing cell means no truncation recorded.
+            count = row.get("candidate_count")
             groups.append(
                 prim.CandidateGroup(
                     catalog_full_path=str(row["catalog_full_path"]),
@@ -964,6 +969,9 @@ def _groups_from_frame(frame: pd.DataFrame) -> list[prim.CandidateGroup]:
                     representative_path=_text_or_none(row["representative_path"]),
                     state=prim.GroupState(str(row["state"])),
                     staged_path=_text_or_none(row["staged_path"]),
+                    candidate_count=(
+                        int(count) if count is not None and not pd.isna(count) else None
+                    ),
                 )
             )
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:

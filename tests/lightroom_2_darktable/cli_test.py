@@ -1120,6 +1120,7 @@ def test_primaries_generate_writes_proposed_groups(
     assert row["catalog_full_path"] == catalog_path
     assert row["state"] == "proposed"
     assert row["representative_path"] == source.as_posix()
+    assert row["candidate_count"] == 1
     assert json.loads(row["candidates"])[0]["path"] == source.as_posix()
     # the run dir carries the same table (find_latest_table default)
     run = _latest_run(tmp_path)
