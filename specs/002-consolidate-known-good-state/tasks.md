@@ -138,7 +138,8 @@ ______________________________________________________________________
 
 - [ ] T029 [P] (execution: code) Extend `src/lightroom_2_darktable/reporting.py` with the combined bucket-matrix + per-directory report and the missing-primaries status page, writing `reports/bucket-matrix.md` and `reports/missing-primaries.md`; cover in `tests/lightroom_2_darktable/reporting_test.py`.
 - [ ] T030 [P] (execution: code) Update `README.md` with the new commands (`content-hash`, `classify`, `bucket23`, `primaries`, `exclusions`) and the bucket model; verify `contracts/cli.md` matches the implemented flags.
-- [ ] T031 (execution: local) Run the full `specs/002-consolidate-known-good-state/quickstart.md` validation on real data: tests, approval gate, classification, missing-primaries loop, and final report pack; verify SC-001..SC-010 and that no source file changed (SC-007), then commit the final `reports/` output.
+- [ ] T031 (execution: local) Run the full `specs/002-consolidate-known-good-state/quickstart.md` validation on real data
+- [ ] T032 (execution: local) Produce the system-setup analysis requested as part of the final outcome: inventory the actual environment (volumes, catalogs, mount roots, index locations, node Python versions, network reachability) into `reports/system-setup.md`, and reference it from `reports/index.md` so the bucket reports are readable in the context of the machines that produced them: tests, approval gate, classification, missing-primaries loop, and final report pack; verify SC-001..SC-010 and that no source file changed (SC-007), then commit the final `reports/` output.
 
 ______________________________________________________________________
 
