@@ -444,7 +444,11 @@ def test_malformed_taxonomy_and_mappings_error(tmp_path: pathlib.Path) -> None:
 
 @pytest.fixture(scope="module")
 def production_taxonomy() -> exclusions.Taxonomy:
-    """The production taxonomy.yaml, loaded once for the agreement tests."""
+    """The production taxonomy.yaml, loaded once for the agreement tests.
+
+    Returns:
+        The parsed taxonomy from config/taxonomy.yaml.
+    """
     return exclusions.load_taxonomy(CONFIG_DIR / "taxonomy.yaml")
 
 
@@ -465,7 +469,7 @@ def test_constants_extension_sets_mirror_taxonomy_yaml(
         assert set(getattr(constants, f"{set_name}_EXTENSIONS")) == set(
             taxonomy.extension_classes[class_name]
         ), f"constants.{set_name}_EXTENSIONS disagrees with taxonomy.yaml {class_name}"
-    assert constants.OUT_OF_SCOPE_EXTENSIONS == set(taxonomy.out_of_scope), (
+    assert set(taxonomy.out_of_scope) == constants.OUT_OF_SCOPE_EXTENSIONS, (
         "constants.OUT_OF_SCOPE_EXTENSIONS disagrees with taxonomy.yaml out_of_scope"
     )
     # zip keeps a feature-001 reporting class, but is still out of scope
@@ -534,7 +538,7 @@ def test_relevant_extensions_mirror_taxonomy_membership(
     yaml_extensions = set(taxonomy.out_of_scope)
     for extensions in taxonomy.extension_classes.values():
         yaml_extensions |= set(extensions)
-    assert constants.RELEVANT_EXTENSIONS == yaml_extensions
+    assert yaml_extensions == constants.RELEVANT_EXTENSIONS
 
 
 def test_lightroom_internal_stores_are_not_extensions(
