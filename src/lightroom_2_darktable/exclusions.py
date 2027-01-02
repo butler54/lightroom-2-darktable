@@ -21,6 +21,17 @@ import yaml
 RULES_KEY = "rules"
 MATCHER_KEYS = frozenset({"path_prefixes", "extensions"})
 TAXONOMY_CLASSES = ("image", "raw", "movie", "metadata")
+# every key a taxonomy.yaml document may carry (spec US4: data files,
+# so unknown keys mean a typo or a schema drift, not forward compat)
+TAXONOMY_TOP_LEVEL_KEYS = frozenset({
+    "version",
+    "provenance",
+    "extension_classes",
+    "out_of_scope",
+    "lightroom_internal",
+})
+VERSION_KEY = "version"
+SUPPORTED_VERSION = 1
 AUDIT_SAMPLES = 3
 
 
@@ -135,7 +146,7 @@ def load_rules(config: pathlib.Path | str) -> list[ExclusionRule]:
         ExclusionRule records in load order.
 
     Raises:
-        ExclusionConfigError: naming the file, rule, and offending field.
+        ExclusionConfigError: If a rule is malformed or has an unsupported version.
     """
     path = pathlib.Path(config)
     files = _rule_files(path)
@@ -143,6 +154,7 @@ def load_rules(config: pathlib.Path | str) -> list[ExclusionRule]:
     seen: dict[str, pathlib.Path] = {}
     for file in files:
         document = _read_yaml(file)
+        _check_version(file, document)
         # provenance is mandatory in every rules file (T020)
         _parse_provenance(file, document)
         raw_rules = _require_rules_list(file, document)
@@ -224,18 +236,33 @@ def load_taxonomy(config: pathlib.Path | str) -> Taxonomy:
         A :class:`Taxonomy` with provenance.
 
     Raises:
-        ExclusionConfigError: naming the file and offending field.
+        ExclusionConfigError: If the taxonomy is malformed or has an unsupported version.
     """
     file = pathlib.Path(config)
     document = _read_yaml(file)
     if not isinstance(document, dict):
         msg = f"{file}: top level must be a mapping"
         raise ExclusionConfigError(msg)
+    _check_version(file, document)
+    unknown_keys = sorted(str(key) for key in set(document) - TAXONOMY_TOP_LEVEL_KEYS)
+    if unknown_keys:
+        msg = f"{file}: unknown taxonomy key(s): {', '.join(unknown_keys)}"
+        raise ExclusionConfigError(msg)
     provenance = _parse_provenance(file, document)
 
     classes_raw = document.get("extension_classes")
     if not isinstance(classes_raw, dict):
         msg = f"{file}: field 'extension_classes' must be a mapping of class -> extension list"
+        raise ExclusionConfigError(msg)
+    unknown_classes = sorted(
+        str(key) for key in set(classes_raw) - set(TAXONOMY_CLASSES)
+    )
+    if unknown_classes:
+        msg = (
+            f"{file}: extension_classes has unknown class name(s): "
+            f"{', '.join(unknown_classes)}; expected "
+            f"{'/'.join(TAXONOMY_CLASSES)}"
+        )
         raise ExclusionConfigError(msg)
     classes: dict[str, frozenset[str]] = {}
     for name in TAXONOMY_CLASSES:
@@ -249,12 +276,29 @@ def load_taxonomy(config: pathlib.Path | str) -> Taxonomy:
             extension.lower().lstrip(".") for extension in raw_extensions
         )
 
+    if "out_of_scope" not in document:
+        msg = (
+            f"{file}: field 'out_of_scope' is required "
+            "(use an explicit empty list when nothing is out of scope)"
+        )
+        raise ExclusionConfigError(msg)
     out_of_scope = frozenset(
         extension.lower().lstrip(".")
         for extension in _string_list(
-            file, "taxonomy", "out_of_scope", document.get("out_of_scope")
+            file, "taxonomy", "out_of_scope", document["out_of_scope"]
         )
     )
+    seen_extension: dict[str, str] = {}
+    for name in TAXONOMY_CLASSES:
+        for extension in sorted(classes[name]):
+            if extension in seen_extension:
+                msg = (
+                    f"{file}: extension '{extension}' belongs to both "
+                    f"extension_classes.{seen_extension[extension]} and "
+                    f"extension_classes.{name}"
+                )
+                raise ExclusionConfigError(msg)
+            seen_extension[extension] = name
     for name, extensions in classes.items():
         overlap = extensions & out_of_scope
         if overlap:
@@ -292,13 +336,14 @@ def load_path_mappings(config: pathlib.Path | str) -> PathMappings:
         A :class:`PathMappings` with provenance.
 
     Raises:
-        ExclusionConfigError: naming the file and offending field.
+        ExclusionConfigError: If the mappings are malformed or have an unsupported version.
     """
     file = pathlib.Path(config)
     document = _read_yaml(file)
     if not isinstance(document, dict):
         msg = f"{file}: top level must be a mapping"
         raise ExclusionConfigError(msg)
+    _check_version(file, document)
     provenance = _parse_provenance(file, document)
 
     raw = document.get("mappings")
@@ -321,6 +366,29 @@ def load_path_mappings(config: pathlib.Path | str) -> PathMappings:
 
 
 # --- Parsing helpers (all errors name file, rule, and field) ---
+
+
+def _check_version(file: pathlib.Path, document: object) -> None:
+    """Require a supported schema version when the key is present.
+
+    Args:
+        file: The config file being parsed (for error messages).
+        document: The parsed document.
+
+    Raises:
+        ExclusionConfigError: If a ``version`` key is present and is not 1.
+    """
+    if not isinstance(document, dict):
+        return
+    if VERSION_KEY not in document:
+        return
+    version = document[VERSION_KEY]
+    if version != SUPPORTED_VERSION:
+        msg = (
+            f"{file}: unsupported {VERSION_KEY} {version!r}: "
+            f"expected {SUPPORTED_VERSION}"
+        )
+        raise ExclusionConfigError(msg)
 
 
 def _rule_files(path: pathlib.Path) -> list[pathlib.Path]:
