@@ -493,12 +493,17 @@ def _parse_matcher(file: pathlib.Path, where: str, raw: object) -> Matcher:
     prefixes = _string_list(
         file, where, "matcher.path_prefixes", raw.get("path_prefixes")
     )
+    globs = _string_list(file, where, "matcher.path_globs", raw.get("path_globs"))
     extensions = _string_list(file, where, "matcher.extensions", raw.get("extensions"))
-    if not prefixes and not extensions:
-        msg = f"{file}: {where}: matcher needs at least one path prefix or extension"
+    if not prefixes and not globs and not extensions:
+        msg = (
+            f"{file}: {where}: matcher needs at least one path prefix, "
+            "path glob, or extension"
+        )
         raise Bucket23ConfigError(msg)
     return Matcher(
         path_prefixes=tuple(_normalize_prefix(prefix) for prefix in prefixes),
+        path_globs=tuple(globs),
         extensions=frozenset(extension.lower().lstrip(".") for extension in extensions),
     )
 

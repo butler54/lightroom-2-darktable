@@ -8,6 +8,18 @@
 # view. Candidates are translated across known path spaces before
 # matching (exclusions.match_candidates, issue #68), so there is no need
 # to also list /Volumes/photos-new translations here.
+#
+# Matcher fields (research R8: path-prefix and glob matchers plus
+# extension filters):
+#   path_prefixes — directory prefixes, normalized to a trailing slash
+#   path_globs    — fnmatch patterns matched against the FULL path with
+#                   fnmatchcase semantics (case-sensitive, no trailing-
+#                   slash normalization), so a directory plus an
+#                   extension can be targeted together, e.g.
+#                   /mnt/photos/mohonk/*.HEIC
+#   extensions    — file extensions, matched lowercased
+# A matcher matches when ANY configured prefix, glob, or extension
+# matches (OR semantics).
 version: 1
 provenance:
   notebook: lightroom-darktable-donnager-development/notebook.ipynb
