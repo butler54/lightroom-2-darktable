@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2025-present Chris Butler <chris@thebutlers.me>
 #
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for the personal constants module (tasks.md T004)."""
+"""Tests for the personal constants module (tasks.md T002)."""
 
 from lightroom_2_darktable import constants
 
@@ -10,12 +10,19 @@ def test_taxonomy_images() -> None:
     assert constants.classify_extension("jpg") == "image"
     assert constants.classify_extension("jpeg") == "image"
     assert constants.classify_extension("hdr") == "image"
+    # T002: psd is Lightroom-manageable, so it is in scope as an image
+    assert constants.classify_extension("psd") == "image"
 
 
 def test_taxonomy_raw_metadata_movie_archive() -> None:
     assert constants.classify_extension("cr2") == "raw"
+    # xmp is ignored: "metadata" is a reporting class only — sidecars
+    # are never indexed as known files and never bucketed (FR-015)
     assert constants.classify_extension("xmp") == "metadata"
     assert constants.classify_extension("mov") == "movie"
+    # T002: mp4 is Lightroom-manageable, so it is in scope as a movie
+    assert constants.classify_extension("mp4") == "movie"
+    # zip stays out of scope; "archive" is a reporting class only
     assert constants.classify_extension("zip") == "archive"
 
 
@@ -24,14 +31,30 @@ def test_taxonomy_other() -> None:
     assert constants.classify_extension("") == "other"
 
 
-def test_content_and_relevant_sets() -> None:
-    assert "xmp" not in constants.CONTENT_EXTENSIONS
+def test_scope_content_is_the_known_file_universe() -> None:
+    # spec 002 data-model.md FileRecord: the known-file universe is the
+    # in-scope image/movie subset only — images (incl. psd), raws, and
+    # movies (incl. mp4).
+    assert "psd" in constants.IMAGE_EXTENSIONS
+    assert "mp4" in constants.MOVIE_EXTENSIONS
     assert "cr2" in constants.CONTENT_EXTENSIONS
     assert "mov" in constants.CONTENT_EXTENSIONS
-    assert "xmp" in constants.RELEVANT_EXTENSIONS
+    # ai/pano/zip are out of scope and xmp is ignored: never content,
+    # never known files, never bucketed
+    for extension in ("ai", "pano", "zip", "xmp"):
+        assert extension not in constants.CONTENT_EXTENSIONS
+    # psd moved out of the (report-only) metadata companions
+    assert "psd" not in constants.METADATA_EXTENSIONS
+
+
+def test_content_and_relevant_sets() -> None:
     assert (
         constants.IMAGE_EXTENSIONS | constants.RAW_EXTENSIONS | constants.MOVIE_EXTENSIONS
         == constants.CONTENT_EXTENSIONS
+    )
+    assert (
+        constants.CONTENT_EXTENSIONS | constants.METADATA_EXTENSIONS | constants.ARCHIVE_EXTENSIONS
+        == constants.RELEVANT_EXTENSIONS
     )
 
 

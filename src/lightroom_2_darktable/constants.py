@@ -19,15 +19,26 @@ CATALOG_PATH = REFERENCE_ROOT / "2026_setup" / "consolidated" / "consolidated.lr
 # Repo-relative nas index produced on donnager (FR-015: reused, never re-hashed).
 NAS_INDEX_PATH = pathlib.Path("lightroom-darktable-donnager-development/relevant_files.csv")
 
-# --- Extension taxonomy (notebook index_files.ipynb, FR-002) ---
+# --- Extension taxonomy (owner scope directive 2027-01-02; spec 002
+# Clarifications, research R9, tasks.md T002) ---
+#
+# In scope (the known-file universe, spec 002 data-model.md
+# FileRecord) is Lightroom-manageable content only: images (incl.
+# psd), raws, and movies (incl. mp4). The notebook's "metadata
+# companions" (pano, ai) and zip archives stay out of scope; xmp
+# sidecars are ignored (FR-015: never indexed as known files, never
+# bucketed). Out-of-scope extensions keep their reporting classes
+# below but never enter CONTENT_EXTENSIONS.
 
-IMAGE_EXTENSIONS = {"jpg", "tif", "tiff", "png", "heic", "bmp", "gif", "jpeg", "hdr"}
+IMAGE_EXTENSIONS = {"jpg", "tif", "tiff", "png", "heic", "bmp", "gif", "jpeg", "hdr", "psd"}
 RAW_EXTENSIONS = {"cr2", "arw", "dng"}
-METADATA_EXTENSIONS = {"pano", "xmp", "psd", "ai"}
-MOVIE_EXTENSIONS = {"mov", "m4v", "avi"}
+METADATA_EXTENSIONS = {"pano", "xmp", "ai"}
+MOVIE_EXTENSIONS = {"mov", "m4v", "avi", "mp4"}
 ARCHIVE_EXTENSIONS = {"zip"}
 
 CONTENT_EXTENSIONS = IMAGE_EXTENSIONS | RAW_EXTENSIONS | MOVIE_EXTENSIONS
+# Feature-001 hashing/reporting set: content plus the report-only
+# companions above (out-of-scope files are flagged, never bucketed).
 RELEVANT_EXTENSIONS = CONTENT_EXTENSIONS | METADATA_EXTENSIONS | ARCHIVE_EXTENSIONS
 
 # --- Notebook discard rules (flags only — never scan filters, FR-001) ---
