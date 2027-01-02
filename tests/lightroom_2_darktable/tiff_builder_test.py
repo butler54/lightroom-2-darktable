@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2025-present Chris Butler <chris@thebutlers.me>
 #
 # SPDX-License-Identifier: Apache-2.0
+# ruff: noqa: DOC201, DOC501
 """Tests for the TIFF-family fixture builders (specs/002 tasks.md T003).
 
 Each builder round-trips through a minimal local parser defined in this
@@ -12,12 +13,14 @@ from __future__ import annotations
 
 import collections
 import struct
-from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from tests.lightroom_2_darktable.fixtures import tiff_builder
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 BUILDERS: dict[str, Callable[[], bytes]] = {
     "tiff": tiff_builder.build_tiff,
@@ -34,14 +37,16 @@ _TAGS = dict[int, _ENTRY]
 
 def _u16(stream: bytes, offset: int) -> int:
     if offset < 0 or offset + 2 > len(stream):
-        raise ValueError(f"offset {offset} out of range")
+        msg = f"offset {offset} out of range"
+        raise ValueError(msg)
     value: int = struct.unpack_from("<H", stream, offset)[0]
     return value
 
 
 def _u32(stream: bytes, offset: int) -> int:
     if offset < 0 or offset + 4 > len(stream):
-        raise ValueError(f"offset {offset} out of range")
+        msg = f"offset {offset} out of range"
+        raise ValueError(msg)
     value: int = struct.unpack_from("<I", stream, offset)[0]
     return value
 
@@ -50,17 +55,20 @@ def _type_size(field_type: int) -> int:
     try:
         return _TYPE_SIZES[field_type]
     except KeyError:
-        raise ValueError(f"unknown field type {field_type}") from None
+        msg = f"unknown field type {field_type}"
+        raise ValueError(msg) from None
 
 
 def _read_ifd(stream: bytes, offset: int) -> tuple[_TAGS, int]:
     """Read one IFD: tag -> (type, count, value), plus the next-IFD offset."""
     if offset < 8:
-        raise ValueError("IFD offset inside header")
+        msg = "IFD offset inside header"
+        raise ValueError(msg)
     count = _u16(stream, offset)
     end = offset + 2 + 12 * count + 4
     if end > len(stream):
-        raise ValueError("IFD runs past end of stream")
+        msg = "IFD runs past end of stream"
+        raise ValueError(msg)
     tags: _TAGS = {}
     order: list[int] = []
     for index in range(count):
@@ -74,14 +82,17 @@ def _read_ifd(stream: bytes, offset: int) -> tuple[_TAGS, int]:
         else:
             value_offset = _u32(stream, position + 8)
             if value_offset + size > len(stream):
-                raise ValueError("tag value runs past end of stream")
+                msg = "tag value runs past end of stream"
+                raise ValueError(msg)
             value = stream[value_offset : value_offset + size]
         if tag in tags:
-            raise ValueError(f"duplicate tag {tag}")
+            msg = f"duplicate tag {tag}"
+            raise ValueError(msg)
         tags[tag] = (field_type, entry_count, value)
         order.append(tag)
     if order != sorted(order):
-        raise ValueError("IFD entries are not sorted by tag")
+        msg = "IFD entries are not sorted by tag"
+        raise ValueError(msg)
     return tags, _u32(stream, offset + 2 + 12 * count)
 
 
@@ -92,14 +103,16 @@ def _parse(stream: bytes) -> dict[int, _TAGS]:
     ValueError on any malformed structure.
     """
     if len(stream) < 8 or stream[:4] != _MAGIC:
-        raise ValueError("bad TIFF header")
+        msg = "bad TIFF header"
+        raise ValueError(msg)
     parsed: dict[int, _TAGS] = {}
     seen: set[int] = set()
     pending = collections.deque([_u32(stream, 4)])
     while pending:
         offset = pending.popleft()
         if offset in seen:
-            raise ValueError("cyclic IFD reference")
+            msg = "cyclic IFD reference"
+            raise ValueError(msg)
         seen.add(offset)
         tags, next_offset = _read_ifd(stream, offset)
         parsed[offset] = tags
@@ -119,9 +132,7 @@ def _longs(entry: _ENTRY) -> list[int]:
 
 def _read_ranges(stream: bytes, offsets: list[int], counts: list[int]) -> bytes:
     assert len(offsets) == len(counts)
-    return b"".join(
-        stream[offset : offset + count] for offset, count in zip(offsets, counts)
-    )
+    return b"".join(stream[offset : offset + count] for offset, count in zip(offsets, counts))
 
 
 def _strip_data(stream: bytes, tags: _TAGS) -> bytes:
@@ -139,7 +150,8 @@ def _entry_position(stream: bytes, tag: int, ifd_offset: int) -> int:
         position = ifd_offset + 2 + 12 * index
         if _u16(stream, position) == tag:
             return position
-    raise AssertionError(f"tag {tag} not found")
+    msg = f"tag {tag} not found"
+    raise AssertionError(msg)
 
 
 def _raw_payload(stream: bytes) -> bytes:
@@ -281,23 +293,17 @@ def _next_chain(stream: bytes, first: int, hops: int) -> list[int]:
 def test_raw_data_ranges_selection() -> None:
     tiff = tiff_builder.build_tiff()
     tiff_tags = _parse(tiff)[8]
-    assert tiff_builder.raw_data_ranges(tiff) == [
-        (_longs(tiff_tags[273])[0], _longs(tiff_tags[279])[0])
-    ]
+    assert tiff_builder.raw_data_ranges(tiff) == [(_longs(tiff_tags[273])[0], _longs(tiff_tags[279])[0])]
 
     dng = tiff_builder.build_dng()
     dng_tags = _parse(dng)[8]
     raw_offset = _longs(dng_tags[330])[0]
     raw_tags = _parse(dng)[raw_offset]
-    assert tiff_builder.raw_data_ranges(dng) == [
-        (_longs(raw_tags[273])[0], _longs(raw_tags[279])[0])
-    ]
+    assert tiff_builder.raw_data_ranges(dng) == [(_longs(raw_tags[273])[0], _longs(raw_tags[279])[0])]
 
     cr2 = tiff_builder.build_cr2()
     cr2_raw_tags = _parse(cr2)[struct.unpack_from("<I", cr2, 12)[0]]
-    assert tiff_builder.raw_data_ranges(cr2) == [
-        (_longs(cr2_raw_tags[273])[0], _longs(cr2_raw_tags[279])[0])
-    ]
+    assert tiff_builder.raw_data_ranges(cr2) == [(_longs(cr2_raw_tags[273])[0], _longs(cr2_raw_tags[279])[0])]
 
     arw = tiff_builder.build_arw()
     arw_raw_tags = _parse(arw)[_longs(_parse(arw)[8][330])[0]]
@@ -313,9 +319,7 @@ def test_mutate_strip_byte_changes_image_data_only(name: str) -> None:
     mutated = tiff_builder.mutate_strip_byte(stream)
     assert len(mutated) == len(stream)
 
-    changed = [
-        i for i, (before, after) in enumerate(zip(stream, mutated)) if before != after
-    ]
+    changed = [i for i, (before, after) in enumerate(zip(stream, mutated)) if before != after]
     ranges = tiff_builder.raw_data_ranges(stream)
     assert changed == [ranges[0][0]]
     assert mutated[changed[0]] == stream[changed[0]] ^ 0xFF
@@ -329,9 +333,7 @@ def test_mutate_strip_byte_index_parameter(name: str) -> None:
     stream = BUILDERS[name]()
     mutated = tiff_builder.mutate_strip_byte(stream, index=5)
     ranges = tiff_builder.raw_data_ranges(stream)
-    changed = [
-        i for i, (before, after) in enumerate(zip(stream, mutated)) if before != after
-    ]
+    changed = [i for i, (before, after) in enumerate(zip(stream, mutated)) if before != after]
     assert changed == [ranges[0][0] + 5]
 
 
@@ -348,9 +350,7 @@ def test_mutate_strip_byte_rejects_bad_index() -> None:
 
 def test_set_tag_inline_preserves_image_data() -> None:
     stream = tiff_builder.build_tiff()
-    mutated = tiff_builder.set_tag(
-        stream, 274, tiff_builder.TYPE_SHORT, 1, tiff_builder.encode_shorts(2)
-    )
+    mutated = tiff_builder.set_tag(stream, 274, tiff_builder.TYPE_SHORT, 1, tiff_builder.encode_shorts(2))
     assert len(mutated) == len(stream)
     assert _raw_payload(mutated) == _raw_payload(stream)
     tags, _ = _read_ifd(mutated, 8)
@@ -360,9 +360,7 @@ def test_set_tag_inline_preserves_image_data() -> None:
 def test_set_tag_out_of_line_appends_and_preserves_image_data() -> None:
     stream = tiff_builder.build_tiff()
     description = tiff_builder.encode_ascii("rewritten description that is much longer")
-    mutated = tiff_builder.set_tag(
-        stream, 270, tiff_builder.TYPE_ASCII, len(description), description
-    )
+    mutated = tiff_builder.set_tag(stream, 270, tiff_builder.TYPE_ASCII, len(description), description)
 
     assert len(mutated) > len(stream)  # value appended, image data never moved
     assert _raw_payload(mutated) == _raw_payload(stream)
@@ -373,9 +371,7 @@ def test_set_tag_out_of_line_appends_and_preserves_image_data() -> None:
 
     # Within the original byte range only the entry itself changed.
     entry_position = _entry_position(stream, 270, 8)
-    changed = [
-        i for i, (before, after) in enumerate(zip(stream, mutated)) if before != after
-    ]
+    changed = [i for i, (before, after) in enumerate(zip(stream, mutated)) if before != after]
     assert changed
     assert all(entry_position <= i < entry_position + 12 for i in changed)
 
@@ -395,15 +391,11 @@ def test_set_tag_reaches_exif_and_gps_subifds() -> None:
     gps_offset = tiff_builder.ifd_offsets(stream)[2]
 
     exposure = tiff_builder.encode_rational(1, 200)
-    mutated = tiff_builder.set_tag(
-        stream, 33434, tiff_builder.TYPE_RATIONAL, 1, exposure, ifd_index=1
-    )
+    mutated = tiff_builder.set_tag(stream, 33434, tiff_builder.TYPE_RATIONAL, 1, exposure, ifd_index=1)
     exif_tags, _ = _read_ifd(mutated, exif_offset)
     assert exif_tags[33434][2] == exposure
 
-    mutated = tiff_builder.set_tag(
-        mutated, 1, tiff_builder.TYPE_ASCII, 2, b"S\x00", ifd_index=2
-    )
+    mutated = tiff_builder.set_tag(mutated, 1, tiff_builder.TYPE_ASCII, 2, b"S\x00", ifd_index=2)
     gps_tags, _ = _read_ifd(mutated, gps_offset)
     assert gps_tags[1][2] == b"S\x00"
 
@@ -412,9 +404,7 @@ def test_set_tag_dng_opcode_list() -> None:
     stream = tiff_builder.build_dng()
     raw_offset = _longs(_parse(stream)[8][330])[0]
     opcodes = b"\x00\x01opcodes-2-rewritten"
-    mutated = tiff_builder.set_tag(
-        stream, 51009, tiff_builder.TYPE_BYTE, len(opcodes), opcodes, ifd_index=1
-    )
+    mutated = tiff_builder.set_tag(stream, 51009, tiff_builder.TYPE_BYTE, len(opcodes), opcodes, ifd_index=1)
     raw_tags, _ = _read_ifd(mutated, raw_offset)
     assert raw_tags[51009][2] == opcodes
 
@@ -422,9 +412,7 @@ def test_set_tag_dng_opcode_list() -> None:
 def test_set_tag_missing_tag_raises() -> None:
     stream = tiff_builder.build_tiff()
     with pytest.raises(ValueError, match="missing"):
-        tiff_builder.set_tag(
-            stream, 4096, tiff_builder.TYPE_SHORT, 1, tiff_builder.encode_shorts(1)
-        )
+        tiff_builder.set_tag(stream, 4096, tiff_builder.TYPE_SHORT, 1, tiff_builder.encode_shorts(1))
     with pytest.raises(ValueError, match="no IFD"):
         tiff_builder.set_tag(
             stream,
@@ -463,12 +451,9 @@ def _corrupt_variant(name: str) -> bytes:
         return stream[:next_field] + struct.pack("<I", 8) + stream[next_field + 4 :]
     if name == "payload-past-eof":
         counts_entry = _entry_position(stream, 279, 8)
-        return (
-            stream[: counts_entry + 8]
-            + struct.pack("<I", 10_000)
-            + stream[counts_entry + 12 :]
-        )
-    raise AssertionError(f"unknown variant {name}")
+        return stream[: counts_entry + 8] + struct.pack("<I", 10_000) + stream[counts_entry + 12 :]
+    msg = f"unknown variant {name}"
+    raise AssertionError(msg)
 
 
 CHECKS: dict[str, Callable[[bytes], Any]] = {
@@ -501,5 +486,5 @@ _ALL = tuple(sorted(CHECKS))
 def test_corrupt_streams_fail_cleanly(name: str, failing: tuple[str, ...]) -> None:
     stream = _corrupt_variant(name)
     for check_name in failing:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match=r"."):
             CHECKS[check_name](stream)

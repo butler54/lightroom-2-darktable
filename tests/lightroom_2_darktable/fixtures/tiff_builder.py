@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2025-present Chris Butler <chris@thebutlers.me>
 #
 # SPDX-License-Identifier: Apache-2.0
+# ruff: noqa: DOC201, DOC501, DOC502, FBT001
 """Synthetic TIFF-family fixture builders (specs/002 tasks.md T003).
 
 Builds minimal, structurally valid little-endian TIFF, DNG, CR2, and ARW
@@ -35,7 +36,10 @@ from __future__ import annotations
 import collections
 import dataclasses
 import struct
-from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 TIFF_MAGIC = b"II\x2a\x00"
 CR2_MARKER = b"CR"
@@ -91,9 +95,7 @@ TAG_OPCODE_LIST3 = 51022
 PHOTOMETRIC_BLACK_IS_ZERO = 1
 PHOTOMETRIC_CFA = 32803
 
-_XMP_PACKET = (
-    b'<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/">l2d-synthetic</x:xmpmeta>'
-)
+_XMP_PACKET = b'<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/">l2d-synthetic</x:xmpmeta>'
 
 
 def synth_payload(width: int, height: int, seed: int) -> bytes:
@@ -108,9 +110,7 @@ def synth_payload(width: int, height: int, seed: int) -> bytes:
         ``width * height`` bytes; equal arguments always produce equal
         bytes, and distinct seeds used by the builders never collide.
     """
-    return bytes(
-        (seed + 3 * x + 5 * y) % 251 for y in range(height) for x in range(width)
-    )
+    return bytes((seed + 3 * x + 5 * y) % 251 for y in range(height) for x in range(width))
 
 
 def encode_shorts(*values: int) -> bytes:
@@ -293,9 +293,7 @@ def _layout(
         if cursor % 2:
             cursor += 1
         blob.offset = cursor
-        cursor += (
-            _atom_size(blob.source_entry.atoms) if blob.source_entry else len(blob.data)
-        )
+        cursor += _atom_size(blob.source_entry.atoms) if blob.source_entry else len(blob.data)
 
     out = bytearray(header)
     for ifd in ifds:
@@ -485,13 +483,7 @@ def build_cr2() -> bytes:
     ifd0.next_ifd = ifd1
     ifd1.next_ifd = ifd2
     ifd2.next_ifd = ifd3
-    header = (
-        TIFF_MAGIC
-        + encode_longs(16)
-        + CR2_MARKER
-        + encode_shorts(CR2_VERSION)
-        + encode_longs(0)
-    )
+    header = TIFF_MAGIC + encode_longs(16) + CR2_MARKER + encode_shorts(CR2_VERSION) + encode_longs(0)
     return _layout(header, [ifd0, ifd1, ifd2, ifd3], [(4, ifd0), (12, ifd3)])
 
 
@@ -639,7 +631,7 @@ def ifd_offsets(stream: bytes) -> list[int]:
         if next_offset:
             pending.append(next_offset)
         for entry in entries:
-            if entry.tag in (TAG_SUB_IFDS, TAG_EXIF_IFD, TAG_GPS_IFD):
+            if entry.tag in {TAG_SUB_IFDS, TAG_EXIF_IFD, TAG_GPS_IFD}:
                 pending.extend(_unpack_longs(entry))
     return offsets
 
@@ -657,9 +649,7 @@ def _subfile_type(entries: Sequence[_RawEntry]) -> int:
     return value
 
 
-def _ranges_from_entries(
-    stream: bytes, entries: Sequence[_RawEntry]
-) -> list[tuple[int, int]]:
+def _ranges_from_entries(stream: bytes, entries: Sequence[_RawEntry]) -> list[tuple[int, int]]:
     """Extract strip/tile byte ranges from one IFD per research R3.
 
     Tiles win when all four tile tags are present (never strips and
@@ -681,7 +671,8 @@ def _ranges_from_entries(
         offsets = _unpack_longs(by_tag[TAG_STRIP_OFFSETS])
         counts = _unpack_longs(by_tag[TAG_STRIP_BYTE_COUNTS])
     else:
-        raise ValueError("IFD has neither strip nor tile data")
+        msg = "IFD has neither strip nor tile data"
+        raise ValueError(msg)
     _check(len(offsets) == len(counts), "offset/count length mismatch")
     ranges = list(zip(offsets, counts))
     for offset, length in ranges:
@@ -721,7 +712,8 @@ def raw_data_ranges(stream: bytes) -> list[tuple[int, int]]:
             sub_entries, _ = _read_ifd(stream, sub_offset)
             if _subfile_type(sub_entries) == 0:
                 return _ranges_from_entries(stream, sub_entries)
-        raise ValueError("no full-resolution SubIFD found")
+        msg = "no full-resolution SubIFD found"
+        raise ValueError(msg)
     return _ranges_from_entries(stream, entries)
 
 
@@ -811,7 +803,5 @@ def set_tag(
         out.extend(b"\x00" * (value_offset - len(out)))
         out.extend(value)
         field = encode_longs(value_offset)
-    out[entry_position : entry_position + 12] = (
-        struct.pack("<HHI", tag, field_type, count) + field
-    )
+    out[entry_position : entry_position + 12] = struct.pack("<HHI", tag, field_type, count) + field
     return bytes(out)
