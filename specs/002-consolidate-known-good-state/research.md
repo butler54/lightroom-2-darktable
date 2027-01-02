@@ -189,3 +189,32 @@ when it completes.
 - **Alternatives**: Running everything inline (rejected — owner wants
   fullsend delegation); running local tasks in CI (impossible — no
   access to the volumes or nodes).
+
+## R11. Extension taxonomy single source of truth (issue #67, 2027-01-02)
+
+- **Decision**: `config/taxonomy.yaml` is the single source of truth
+  for the extension taxonomy (spec US4: no code-embedded rule tables).
+  `ai`, `pano`, and `zip` are out of scope (no FileRecord rows) and
+  `xmp` is the only `metadata`-class extension (ignored sidecars), per
+  the owner scope directive (R9, issue #54). `constants.py` keeps its
+  feature-001 reporting sets, but their membership now mirrors the
+  YAML: `METADATA_EXTENSIONS == {xmp}` (was `{pano, xmp, ai}`),
+  `OUT_OF_SCOPE_EXTENSIONS == {ai, pano, zip}`, and
+  `ARCHIVE_EXTENSIONS == {zip}` stays as the reporting class for the
+  out-of-scope zip.
+  `RELEVANT_EXTENSIONS` (feature-001's hashing/reporting set) keeps its
+  membership unchanged: content plus the report-only companions.
+  `classify_extension` returns `"other"` for `ai`/`pano`; `zip` keeps
+  `"archive"`. A parametrized agreement test in
+  `tests/lightroom_2_darktable/exclusions_test.py` fails when either
+  file is edited alone.
+- **Rationale**: PR #61 merged the declarative YAML alongside the
+  already-aligned `constants.py`; the two disagreed on `ai`/`pano`
+  (metadata-class report-only companions vs out of scope) with no
+  cross-file gate, so the divergence merged silently. The owner scope
+  directive and US4 both make the declarative layer authoritative.
+- **Alternatives**: Treat `constants.py` as the source of truth and
+  move `ai`/`pano` into the YAML's `metadata` class (rejected —
+  contradicts the owner scope directive and US4); auto-generating one
+  file from the other (deferred — an agreement test plus this recorded
+  decision is the smaller, reversible step).

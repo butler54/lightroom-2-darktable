@@ -5,13 +5,17 @@
 
 Covers the ExclusionRule loader/validator, application semantics (rule id
 recorded per exclusion with first-match-wins attribution, disabled rules
-reported but never applied), malformed-config errors that name
-file/rule/field, loader strict validation (schema ``version``, unknown
-taxonomy keys, disjoint extension classes, required ``out_of_scope``),
-and the production ``config/`` files' schema + provenance (research R9
-taxonomy values, the notebook's excluded directories, display-hint
-mappings). All data is fixture/synthetic: no /Volumes/photos-new or
-remote access (issue #56).
+reported but never applied), strict schema validation (version, unknown
+taxonomy keys, disjoint extension classes, required out_of_scope),
+malformed-config errors that name file/rule/field, and the production
+``config/`` files' schema + provenance (research R9 taxonomy values, the
+notebook's excluded directories, display-hint mappings). All data is
+fixture/synthetic: no /Volumes/photos-new or remote access (issue #56).
+
+The agreement tests (issue #67) additionally gate ``constants.py``'s
+extension taxonomy against the production ``config/taxonomy.yaml``
+(research R11): the YAML is the single source of truth, so editing
+either file alone must fail these tests.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ import pathlib
 
 import pytest
 
-from lightroom_2_darktable import exclusions
+from lightroom_2_darktable import constants, exclusions
 
 REPO_ROOT = pathlib.Path(__file__).parents[2]
 CONFIG_DIR = REPO_ROOT / "config"
@@ -505,6 +509,122 @@ def test_malformed_taxonomy_and_mappings_error(tmp_path: pathlib.Path) -> None:
     with pytest.raises(exclusions.ExclusionConfigError, match="mappings"):
         exclusions.load_path_mappings(tmp_path / "mappings.yaml")
 
+
+
+# --- Cross-file agreement: config/taxonomy.yaml <-> constants.py (issue #67) ---
+#
+# config/taxonomy.yaml is the single source of truth for the extension
+# taxonomy (spec US4, research R11). constants.py keeps feature-001
+# reporting sets, but their membership must mirror the YAML: these tests
+# fail when either file is edited alone.
+
+
+@pytest.fixture(scope="module")
+def production_taxonomy() -> exclusions.Taxonomy:
+    """The production taxonomy.yaml, loaded once for the agreement tests.
+
+    Returns:
+        The parsed taxonomy from config/taxonomy.yaml.
+    """
+    return exclusions.load_taxonomy(CONFIG_DIR / "taxonomy.yaml")
+
+
+CONSTANTS_SETS_BY_TAXONOMY_CLASS = {
+    "image": "IMAGE",
+    "raw": "RAW",
+    "movie": "MOVIE",
+    "metadata": "METADATA",
+}
+
+
+def test_constants_extension_sets_mirror_taxonomy_yaml(
+    production_taxonomy: exclusions.Taxonomy,
+) -> None:
+    """Every constants.py extension set equals its taxonomy.yaml counterpart."""
+    taxonomy = production_taxonomy
+    for class_name, set_name in CONSTANTS_SETS_BY_TAXONOMY_CLASS.items():
+        assert set(getattr(constants, f"{set_name}_EXTENSIONS")) == set(
+            taxonomy.extension_classes[class_name]
+        ), f"constants.{set_name}_EXTENSIONS disagrees with taxonomy.yaml {class_name}"
+    assert set(taxonomy.out_of_scope) == constants.OUT_OF_SCOPE_EXTENSIONS, (
+        "constants.OUT_OF_SCOPE_EXTENSIONS disagrees with taxonomy.yaml out_of_scope"
+    )
+    # zip keeps a feature-001 reporting class, but is still out of scope
+    assert constants.ARCHIVE_EXTENSIONS <= constants.OUT_OF_SCOPE_EXTENSIONS
+
+
+@pytest.mark.parametrize(
+    ("set_name", "extension"),
+    [
+        (set_name, extension)
+        for set_name in ("IMAGE", "RAW", "MOVIE", "METADATA", "ARCHIVE", "OUT_OF_SCOPE")
+        for extension in sorted(getattr(constants, f"{set_name}_EXTENSIONS"))
+    ],
+)
+def test_extension_classification_agrees_with_taxonomy_yaml(
+    production_taxonomy: exclusions.Taxonomy, set_name: str, extension: str
+) -> None:
+    """classify_extension and scope membership follow config/taxonomy.yaml.
+
+    In-scope classes (image/raw/movie/metadata) classify as their YAML
+    class and only Lightroom-manageable classes are content. Metadata
+    and out-of-scope extensions are report-only: flagged via
+    RELEVANT_EXTENSIONS, never bucketed.
+    """
+    taxonomy = production_taxonomy
+    in_scope_class = next(
+        (
+            name
+            for name, extensions in taxonomy.extension_classes.items()
+            if extension in extensions
+        ),
+        None,
+    )
+    out_of_scope = extension in taxonomy.out_of_scope
+    # every extension sits in exactly one YAML bucket
+    assert not (in_scope_class is not None and out_of_scope)
+
+    if set_name in CONSTANTS_SETS_BY_TAXONOMY_CLASS.values():
+        assert in_scope_class == set_name.lower()
+        assert constants.classify_extension(extension) == in_scope_class
+        # only Lightroom-manageable content is in the known-file universe
+        if set_name == "METADATA":
+            assert extension not in constants.CONTENT_EXTENSIONS
+        else:
+            assert extension in constants.CONTENT_EXTENSIONS
+    else:
+        # ARCHIVE / OUT_OF_SCOPE: report-only companions, never content
+        assert out_of_scope
+        assert constants.classify_extension(extension) not in set(
+            taxonomy.extension_classes
+        )
+        assert extension not in constants.CONTENT_EXTENSIONS
+    # report-only or content: every classified extension is reported
+    assert extension in constants.RELEVANT_EXTENSIONS
+
+
+def test_relevant_extensions_mirror_taxonomy_membership(
+    production_taxonomy: exclusions.Taxonomy,
+) -> None:
+    """RELEVANT_EXTENSIONS is exactly the YAML's full extension universe.
+
+    Feature-001's hashing/reporting set covers all in-scope classes plus
+    the report-only companions (metadata, out_of_scope).
+    """
+    taxonomy = production_taxonomy
+    yaml_extensions = set(taxonomy.out_of_scope)
+    for extensions in taxonomy.extension_classes.values():
+        yaml_extensions |= set(extensions)
+    assert yaml_extensions == constants.RELEVANT_EXTENSIONS
+
+
+def test_lightroom_internal_stores_are_not_extensions(
+    production_taxonomy: exclusions.Taxonomy,
+) -> None:
+    """YAML store suffixes (.lrdata) never appear in any extension set."""
+    taxonomy = production_taxonomy
+    for suffix in taxonomy.lightroom_internal_suffixes:
+        assert suffix.lstrip(".") not in constants.RELEVANT_EXTENSIONS
 
 # --- Loader strict validation (issue #69) ---
 

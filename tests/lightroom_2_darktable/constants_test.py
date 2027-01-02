@@ -29,6 +29,10 @@ def test_taxonomy_raw_metadata_movie_archive() -> None:
 def test_taxonomy_other() -> None:
     assert constants.classify_extension("txt") == "other"
     assert constants.classify_extension("") == "other"
+    # ai/pano are out of scope (taxonomy.yaml, research R11): they get
+    # no in-scope reporting class, so they classify as "other"
+    assert constants.classify_extension("ai") == "other"
+    assert constants.classify_extension("pano") == "other"
 
 
 def test_scope_content_is_the_known_file_universe() -> None:
@@ -52,10 +56,20 @@ def test_content_and_relevant_sets() -> None:
         constants.IMAGE_EXTENSIONS | constants.RAW_EXTENSIONS | constants.MOVIE_EXTENSIONS
         == constants.CONTENT_EXTENSIONS
     )
+    # feature-001 hashing/reporting set: content plus the report-only
+    # companions (metadata sidecars, out-of-scope archives/extensions)
     assert (
-        constants.CONTENT_EXTENSIONS | constants.METADATA_EXTENSIONS | constants.ARCHIVE_EXTENSIONS
+        constants.CONTENT_EXTENSIONS
+        | constants.METADATA_EXTENSIONS
+        | constants.ARCHIVE_EXTENSIONS
+        | constants.OUT_OF_SCOPE_EXTENSIONS
         == constants.RELEVANT_EXTENSIONS
     )
+    # the reconciliation (issue #67) keeps RELEVANT_EXTENSIONS membership
+    # unchanged: xmp/ai/pano/zip stay report-only, never content
+    for extension in ("xmp", "ai", "pano", "zip"):
+        assert extension in constants.RELEVANT_EXTENSIONS
+        assert extension not in constants.CONTENT_EXTENSIONS
 
 
 def test_display_hint_mapping() -> None:
