@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 from collections import Counter
 
@@ -992,6 +993,39 @@ def test_bucket23_propose_ignores_non_regular_entries(
     # a symlink to a regular file is content; a broken *.jpg link is not
     assert "| camera |" in report
     assert "| 2 | jpg x2 |" in report
+
+
+def test_bucket23_propose_warns_on_unreadable_directory(
+    tmp_path: pathlib.Path,
+) -> None:
+    """An unreadable subdirectory is surfaced, not silently skipped."""
+    root = tmp_path / "volume"
+    locked = root / "locked"
+    locked.mkdir(parents=True)
+    (locked / "hidden.jpg").write_bytes(b"jpg")
+    open_dir = root / "open"
+    open_dir.mkdir()
+    (open_dir / "a.jpg").write_bytes(b"jpg")
+    os.chmod(locked, 0)
+    try:
+        result = runner.invoke(
+            cli.app,
+            [
+                "bucket23",
+                "propose",
+                "--root",
+                str(root),
+                "--write",
+                str(tmp_path / "bucket23.yaml"),
+            ],
+        )
+    finally:
+        os.chmod(locked, 0o700)
+    assert result.exit_code == 0, result.output
+    assert "warning: cannot read directory" in result.stderr
+    report = (tmp_path / "bucket23-distribution.md").read_text()
+    assert "| open |" in report
+    assert "| locked |" not in report
 
 
 def test_bucket23_propose_escapes_markdown_directory_names(
