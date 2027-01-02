@@ -141,11 +141,15 @@ def test_qualify_corrupt_index_exits_2(tmp_path: pathlib.Path, lrcat: pathlib.Pa
         ],
     )
     assert result.exit_code == 2
+    # T037 (issue #30): the boundary must print the clear message too.
+    assert "cannot read index" in result.output
 
 
-def test_qualify_corrupt_catalog_exits_2(tmp_path: pathlib.Path) -> None:
+def test_qualify_corrupt_catalog_exits_2(
+    tmp_path: pathlib.Path, schema_valid_index: pathlib.Path
+) -> None:
     # T037: a corrupt-but-present catalog exits 2, not a sqlite traceback.
-    index = _fake_index(tmp_path)
+    index = schema_valid_index
     corrupt = tmp_path / "corrupt.lrcat"
     corrupt.write_text("this is not a sqlite database")
     result = runner.invoke(
@@ -161,13 +165,17 @@ def test_qualify_corrupt_catalog_exits_2(tmp_path: pathlib.Path) -> None:
         ],
     )
     assert result.exit_code == 2
+    # T037 (issue #30): the boundary must print the clear message too.
+    assert "cannot read catalog" in result.output
 
 
 def test_qualify_corrupt_nas_index_exits_2(
-    tmp_path: pathlib.Path, lrcat: pathlib.Path
+    tmp_path: pathlib.Path,
+    lrcat: pathlib.Path,
+    schema_valid_index: pathlib.Path,
 ) -> None:
     # T039: a corrupt-but-present nas CSV exits 2, not a pandas traceback.
-    index = _fake_index(tmp_path)
+    index = schema_valid_index
     corrupt = tmp_path / "corrupt-nas.csv"
     corrupt.write_text("paths;extensions;;broken;;columns;;\x00\x01")
     result = runner.invoke(
@@ -185,13 +193,17 @@ def test_qualify_corrupt_nas_index_exits_2(
         ],
     )
     assert result.exit_code == 2
+    # T039 (issue #30): assert the message, not just the exit code.
+    assert "cannot read nas index" in result.output
 
 
 def test_replicate_corrupt_nas_index_exits_2(
-    tmp_path: pathlib.Path, lrcat: pathlib.Path
+    tmp_path: pathlib.Path,
+    lrcat: pathlib.Path,
+    schema_valid_index: pathlib.Path,
 ) -> None:
     # T039: same boundary for replicate, with a parquet-flavored input.
-    index = _fake_index(tmp_path)
+    index = schema_valid_index
     corrupt = tmp_path / "corrupt-nas.parquet"
     corrupt.write_text("this is not a parquet file")
     result = runner.invoke(
@@ -209,6 +221,8 @@ def test_replicate_corrupt_nas_index_exits_2(
         ],
     )
     assert result.exit_code == 2
+    # T039 (issue #30): assert the message, not just the exit code.
+    assert "cannot read nas index" in result.output
 
 
 def test_scan_happy_path_writes_run(tree, tmp_path: pathlib.Path) -> None:

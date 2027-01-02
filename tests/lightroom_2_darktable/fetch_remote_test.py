@@ -174,6 +174,9 @@ def test_fetch_remote_index_corrupt_repatriated_csv_exits_2(
         ["fetch-remote-index", "--host", "user@example", "--output-dir", str(tmp_path)],
     )
     assert result.exit_code == 2
+    # T043 (issue #34): the exit-2 path must carry the clear message,
+    # not just a different exit code from a pandas traceback.
+    assert "cannot read repatriated index" in result.output
 
 
 def test_fetch_remote_index_manifest_error_count(
