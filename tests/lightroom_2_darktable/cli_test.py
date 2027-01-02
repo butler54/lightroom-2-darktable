@@ -999,7 +999,7 @@ def test_bucket23_propose_escapes_markdown_directory_names(
 ) -> None:
     """A `|` in a top-level directory cannot break the report table."""
     root = tmp_path / "volume"
-    odd = root / "exports|2026"
+    odd = root / "exports|2026\\raw"
     odd.mkdir(parents=True)
     (odd / "img.jpg").write_bytes(b"jpg")
     draft = tmp_path / "bucket23.yaml"
@@ -1008,8 +1008,8 @@ def test_bucket23_propose_escapes_markdown_directory_names(
     )
     assert result.exit_code == 0, result.output
     report = (tmp_path / "bucket23-distribution.md").read_text()
-    assert "| exports\\|2026 |" in report
-    assert "| exports|2026 |" not in report
+    assert "| exports\\|2026\\\\raw |" in report
+    assert "| exports|2026\\raw |" not in report
 
 
 def test_bucket23_propose_missing_root_exits_2(tmp_path: pathlib.Path) -> None:
