@@ -15,13 +15,15 @@ owner-approval local task and is intentionally NOT created here.
 
 from __future__ import annotations
 
-import pathlib
 import typing
 
 import pytest
 import yaml
 
 from lightroom_2_darktable import bucket23
+
+if typing.TYPE_CHECKING:
+    import pathlib
 
 DRAFT_RULES = """\
 version: 1
