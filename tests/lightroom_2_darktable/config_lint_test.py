@@ -14,10 +14,13 @@ test``), which CI already executes on every PR and push to main.
 
 from __future__ import annotations
 
-import collections.abc
 import pathlib
+from typing import TYPE_CHECKING
 
 import yaml
+
+if TYPE_CHECKING:
+    import collections.abc
 
 REPO_ROOT = pathlib.Path(__file__).parents[2]
 CONFIG_DIR = REPO_ROOT / "config"
@@ -52,9 +55,11 @@ def test_config_yaml_has_no_placeholder_ellipsis() -> None:
     for file in files:
         with file.open(encoding="utf-8") as handle:
             document = yaml.safe_load(handle)
-        for scalar in _string_scalars(document):
-            if PLACEHOLDER in scalar:
-                offenders.append((file, scalar))
+        offenders.extend(
+            (file, scalar)
+            for scalar in _string_scalars(document)
+            if PLACEHOLDER in scalar
+        )
     assert not offenders, (
         "config/*.yaml must never carry the unmatchable '...' placeholder "
         f"literal (issue #68): {offenders}"
