@@ -1,0 +1,45 @@
+# Declarative extension taxonomy (data-model.md FileRecord.extension_class).
+#
+# Data only — no code-embedded rule tables (spec US4).
+version: 1
+provenance:
+  research: specs/002-consolidate-known-good-state/research.md (R9)
+  notebook: lightroom-darktable-donnager-development/index_files.ipynb cell 5
+  owner_directive: spec clarifications session 2027-01-02 (images & movies Lightroom can manage)
+extension_classes:
+  # in scope (image): psd moved into image scope per R9 owner directive
+  image:
+    - jpg
+    - jpeg
+    - tif
+    - tiff
+    - png
+    - heic
+    - bmp
+    - gif
+    - hdr
+    - psd
+  raw:
+    - cr2
+    - arw
+    - dng
+  # mp4 added per R9 (63 cataloged MP4s are Lightroom-manageable)
+  movie:
+    - mov
+    - m4v
+    - avi
+    - mp4
+  # sidecar metadata: ignored, never a content row
+  metadata:
+    - xmp
+# out of scope entirely: no FileRecord rows (research R9)
+out_of_scope:
+  - ai
+  - pano
+  - zip
+# Lightroom internal stores are pruned during scanning, never content
+# (constants.py LRDATA_SUFFIXES)
+lightroom_internal:
+  store_suffixes:
+    - .lrdata
+    - .lrcat-data

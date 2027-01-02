@@ -1,0 +1,429 @@
+# SPDX-FileCopyrightText: 2025-present Chris Butler <chris@thebutters.me>
+#
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for the declarative exclusion-rule config (tasks.md T006/T009/T020).
+
+Covers the ExclusionRule loader/validator, application semantics (rule id
+recorded per exclusion, disabled rules reported but never applied),
+malformed-config errors that name file/rule/field, and the production
+``config/`` files' schema + provenance (research R9 taxonomy values, the
+notebook's excluded directories, display-hint mappings). All data is
+fixture/synthetic: no /Volumes/photos-new or remote access (issue #56).
+"""
+
+from __future__ import annotations
+
+import pathlib
+
+import pytest
+
+from lightroom_2_darktable import exclusions
+
+REPO_ROOT = pathlib.Path(__file__).parents[2]
+CONFIG_DIR = REPO_ROOT / "config"
+
+FIXTURE_RULES = """\
+version: 1
+provenance:
+  notebook: tests/lightroom_2_darktable/exclusions_test.py (fixture)
+rules:
+  - id: excluded-dirs
+    source: notebook.ipynb cell 31 (fixture)
+    matcher:
+      path_prefixes:
+        - /mnt/photos/bron-old
+        - /mnt/photos/2024-staging
+    enabled: true
+  - id: archive-extensions
+    source: notebook.ipynb cell 5 (fixture)
+    matcher:
+      extensions: [zip, pano]
+    enabled: true
+  - id: legacy-chris-old
+    source: notebook.ipynb cell 2 (fixture)
+    matcher:
+      path_prefixes:
+        - /mnt/photos/chris-old
+    enabled: false
+"""
+
+SYNTHETIC_PATHS = (
+    "/mnt/photos/bron-old/img.jpg",
+    "/mnt/photos/2024-staging/raw.arw",
+    "/mnt/photos/chris-old/legacy.jpg",
+    "/mnt/photos/2020/keep.jpg",
+    "/mnt/photos/2020/arch.zip",
+    "/mnt/photos/2020/pano.pano",
+)
+
+
+@pytest.fixture
+def rules_dir(tmp_path: pathlib.Path) -> pathlib.Path:
+    """A fixture directory of rule files loadable by the loader.
+
+    Returns:
+        The directory holding ``rules.yaml``.
+    """
+    (tmp_path / "rules.yaml").write_text(FIXTURE_RULES, encoding="utf-8")
+    return tmp_path
+
+
+def test_load_rules_honors_fields(rules_dir: pathlib.Path) -> None:
+    rules = exclusions.load_rules(rules_dir)
+    by_id = {rule.id: rule for rule in rules}
+    assert set(by_id) == {"excluded-dirs", "archive-extensions", "legacy-chris-old"}
+
+    dirs = by_id["excluded-dirs"]
+    assert dirs.source == "notebook.ipynb cell 31 (fixture)"
+    assert dirs.enabled is True
+    # path prefixes are normalized to directory form (no false prefix hits)
+    assert dirs.matcher.path_prefixes == (
+        "/mnt/photos/bron-old/",
+        "/mnt/photos/2024-staging/",
+    )
+
+    archive = by_id["archive-extensions"]
+    assert archive.enabled is True
+    assert archive.matcher.extensions == frozenset({"zip", "pano"})
+
+    legacy = by_id["legacy-chris-old"]
+    assert legacy.enabled is False
+
+
+def test_apply_rules_excludes_matching_paths(rules_dir: pathlib.Path) -> None:
+    rules = exclusions.load_rules(rules_dir)
+    applied = exclusions.apply_rules(rules, SYNTHETIC_PATHS)
+    by_path = {exclusion.path: exclusion.rule_id for exclusion in applied}
+
+    assert by_path == {
+        "/mnt/photos/bron-old/img.jpg": "excluded-dirs",
+        "/mnt/photos/2024-staging/raw.arw": "excluded-dirs",
+        "/mnt/photos/2020/arch.zip": "archive-extensions",
+        "/mnt/photos/2020/pano.pano": "archive-extensions",
+    }
+    # the disabled rule excludes nothing even though its prefix matches
+    assert "/mnt/photos/chris-old/legacy.jpg" not in by_path
+    assert "/mnt/photos/2020/keep.jpg" not in by_path
+
+
+def test_prefix_match_does_not_hit_similar_names(rules_dir: pathlib.Path) -> None:
+    rules = exclusions.load_rules(rules_dir)
+    applied = exclusions.apply_rules(rules, ["/mnt/photos/bron-oldish/img.jpg"])
+    assert applied == []
+
+
+def test_disabled_rules_reported_but_not_applied(rules_dir: pathlib.Path) -> None:
+    rules = exclusions.load_rules(rules_dir)
+    audits = {
+        audit.rule_id: audit for audit in exclusions.audit_rules(rules, SYNTHETIC_PATHS)
+    }
+
+    legacy = audits["legacy-chris-old"]
+    assert legacy.enabled is False
+    assert legacy.source == "notebook.ipynb cell 2 (fixture)"
+    # reported: the audit lists the disabled rule with its hypothetical impact
+    assert legacy.match_count == 1
+    assert legacy.samples == ("/mnt/photos/chris-old/legacy.jpg",)
+
+    # not applied: the matching path is excluded by no rule at all
+    applied = exclusions.apply_rules(rules, SYNTHETIC_PATHS)
+    assert all(exclusion.rule_id != "legacy-chris-old" for exclusion in applied)
+
+    enabled = audits["excluded-dirs"]
+    assert enabled.enabled is True
+    assert enabled.match_count == 2
+
+
+MALFORMED_CASES = {
+    "missing-id": """
+provenance:
+  notebook: fixture
+rules:
+  - source: notebook
+    matcher: {extensions: [zip]}
+    enabled: true
+""",
+    "empty-id": """
+provenance:
+  notebook: fixture
+rules:
+  - id: ""
+    source: notebook
+    matcher: {extensions: [zip]}
+    enabled: true
+""",
+    "missing-source": """
+provenance:
+  notebook: fixture
+rules:
+  - id: rule-a
+    matcher: {extensions: [zip]}
+    enabled: true
+""",
+    "missing-matcher": """
+provenance:
+  notebook: fixture
+rules:
+  - id: rule-a
+    source: notebook
+    enabled: true
+""",
+    "matcher-not-mapping": """
+provenance:
+  notebook: fixture
+rules:
+  - id: rule-a
+    source: notebook
+    matcher: zip
+    enabled: true
+""",
+    "matcher-empty": """
+provenance:
+  notebook: fixture
+rules:
+  - id: rule-a
+    source: notebook
+    matcher: {}
+    enabled: true
+""",
+    "matcher-unknown-key": """
+provenance:
+  notebook: fixture
+rules:
+  - id: rule-a
+    source: notebook
+    matcher:
+      globs: ["*.zip"]
+    enabled: true
+""",
+    "matcher-prefixes-not-list": """
+provenance:
+  notebook: fixture
+rules:
+  - id: rule-a
+    source: notebook
+    matcher:
+      path_prefixes: /mnt/photos
+    enabled: true
+""",
+    "matcher-prefix-not-string": """
+provenance:
+  notebook: fixture
+rules:
+  - id: rule-a
+    source: notebook
+    matcher:
+      path_prefixes: ["/mnt/photos", 42]
+    enabled: true
+""",
+    "enabled-not-bool": """
+provenance:
+  notebook: fixture
+rules:
+  - id: rule-a
+    source: notebook
+    matcher: {extensions: [zip]}
+    enabled: sometimes
+""",
+    "rule-not-mapping": """
+provenance:
+  notebook: fixture
+rules:
+  - just a string
+""",
+    "missing-rules-key": """
+provenance:
+  notebook: fixture
+""",
+    "missing-provenance": """
+rules:
+  - id: rule-a
+    source: notebook
+    matcher: {extensions: [zip]}
+    enabled: true
+""",
+}
+
+
+@pytest.mark.parametrize("case_name", sorted(MALFORMED_CASES))
+def test_malformed_config_raises_clear_error(
+    tmp_path: pathlib.Path, case_name: str
+) -> None:
+    bad_file = tmp_path / "broken.yaml"
+    bad_file.write_text(MALFORMED_CASES[case_name].lstrip(), encoding="utf-8")
+
+    with pytest.raises(exclusions.ExclusionConfigError) as excinfo:
+        exclusions.load_rules(bad_file)
+
+    message = str(excinfo.value)
+    # the error names the file ...
+    assert "broken.yaml" in message
+    # ... the offending field (or rule structure) ...
+    expected_field = {
+        "missing-id": "id",
+        "empty-id": "id",
+        "missing-source": "source",
+        "missing-matcher": "matcher",
+        "matcher-not-mapping": "matcher",
+        "matcher-empty": "matcher",
+        "matcher-unknown-key": "globs",
+        "matcher-prefixes-not-list": "path_prefixes",
+        "matcher-prefix-not-string": "path_prefixes",
+        "enabled-not-bool": "enabled",
+        "rule-not-mapping": "rule",
+        "missing-rules-key": "rules",
+        "missing-provenance": "provenance",
+    }[case_name]
+    assert expected_field in message
+
+
+def test_malformed_config_names_rule_id(tmp_path: pathlib.Path) -> None:
+    bad_file = tmp_path / "broken.yaml"
+    bad_file.write_text(
+        "provenance:\n  notebook: fixture\n"
+        "rules:\n  - id: named-rule\n    source: notebook\n    enabled: true\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(exclusions.ExclusionConfigError, match="named-rule"):
+        exclusions.load_rules(bad_file)
+
+
+def test_duplicate_rule_ids_error(tmp_path: pathlib.Path) -> None:
+    for name in ("a.yaml", "b.yaml"):
+        (tmp_path / name).write_text(
+            "provenance:\n  notebook: fixture\n"
+            "rules:\n  - id: same-rule\n    source: notebook\n"
+            "    matcher: {extensions: [zip]}\n    enabled: true\n",
+            encoding="utf-8",
+        )
+    with pytest.raises(exclusions.ExclusionConfigError, match="same-rule"):
+        exclusions.load_rules(tmp_path)
+
+
+def test_load_rules_directory_merges_sorted(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "b.yaml").write_text(
+        "provenance:\n  notebook: fixture\n"
+        "rules:\n  - id: rule-b\n    source: notebook\n"
+        "    matcher: {extensions: [b]}\n    enabled: true\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "a.yaml").write_text(
+        "provenance:\n  notebook: fixture\n"
+        "rules:\n  - id: rule-a\n    source: notebook\n"
+        "    matcher: {extensions: [a]}\n    enabled: true\n",
+        encoding="utf-8",
+    )
+    rules = exclusions.load_rules(tmp_path)
+    assert [rule.id for rule in rules] == ["rule-a", "rule-b"]
+
+
+# --- Production config/*.yaml (tasks.md T020) ---
+
+
+def test_real_exclusions_config_loads() -> None:
+    rules = exclusions.load_rules(CONFIG_DIR / "exclusions.yaml")
+    assert rules, "production exclusions.yaml must contain rules"
+    for rule in rules:
+        assert rule.id
+        assert rule.source
+        assert isinstance(rule.enabled, bool)
+        assert rule.matcher.path_prefixes or rule.matcher.extensions
+    assert "excluded-dirs" in {rule.id for rule in rules}
+
+
+def test_real_exclusions_match_notebook_dirs() -> None:
+    rules = exclusions.load_rules(CONFIG_DIR / "exclusions.yaml")
+    applied = {
+        exclusion.path: exclusion.rule_id
+        for exclusion in exclusions.apply_rules(
+            rules,
+            [
+                "/mnt/photos/bron-old/x.jpg",
+                "/mnt/photos/new-lighroom/2024/2024-03-14/y.arw",
+                "/mnt/photos/chris-workcomputer-pictures-archive/IBM/z.tif",
+                "/mnt/photos/new/.dtrash/deleted.jpg",
+                "/mnt/photos/2020/genuine-import.jpg",
+            ],
+        )
+    }
+    assert "/mnt/photos/bron-old/x.jpg" in applied
+    assert "/mnt/photos/new-lighroom/2024/2024-03-14/y.arw" in applied
+    assert "/mnt/photos/chris-workcomputer-pictures-archive/IBM/z.tif" in applied
+    assert "/mnt/photos/new/.dtrash/deleted.jpg" in applied
+    # genuine imports are never excluded (R8: 2024 had real per-year imports)
+    assert "/mnt/photos/2020/genuine-import.jpg" not in applied
+
+
+def test_real_exclusions_have_disabled_rule_reported() -> None:
+    """The production config carries a disabled notebook-era rule."""
+    rules = exclusions.load_rules(CONFIG_DIR / "exclusions.yaml")
+    disabled = [rule for rule in rules if not rule.enabled]
+    assert disabled, "expected at least one disabled (reported, not applied) rule"
+    audits = {
+        audit.rule_id: audit
+        for audit in exclusions.audit_rules(rules, ["/mnt/photos/chris-old/a.jpg"])
+    }
+    for rule in disabled:
+        assert audits[rule.id].enabled is False
+
+
+def test_real_taxonomy_schema_and_provenance() -> None:
+    taxonomy = exclusions.load_taxonomy(CONFIG_DIR / "taxonomy.yaml")
+
+    assert taxonomy.provenance, "taxonomy.yaml must carry provenance"
+    assert set(taxonomy.extension_classes) == {"image", "raw", "movie", "metadata"}
+    for name, extensions in taxonomy.extension_classes.items():
+        assert extensions, f"class {name} must not be empty"
+
+    # research R9: mp4 joins the movie taxonomy, psd is in scope (image)
+    assert "mp4" in taxonomy.extension_classes["movie"]
+    assert "psd" in taxonomy.extension_classes["image"]
+    # xmp sidecars are metadata (ignored), never content
+    assert "xmp" in taxonomy.extension_classes["metadata"]
+    # ai/pano/zip stay out of scope entirely
+    assert {"ai", "pano", "zip"} <= taxonomy.out_of_scope
+    # Lightroom internal stores are pruned, not content
+    assert taxonomy.lightroom_internal_suffixes == frozenset({".lrdata", ".lrcat-data"})
+
+
+def test_real_taxonomy_classes_disjoint() -> None:
+    taxonomy = exclusions.load_taxonomy(CONFIG_DIR / "taxonomy.yaml")
+    seen: dict[str, str] = {}
+    for name, extensions in taxonomy.extension_classes.items():
+        for extension in extensions:
+            assert extension not in seen, (
+                f"{extension} in both {seen.get(extension)} and {name}"
+            )
+            seen[extension] = name
+            assert extension not in taxonomy.out_of_scope
+
+
+def test_real_path_mappings_schema_and_provenance() -> None:
+    mappings = exclusions.load_path_mappings(CONFIG_DIR / "path-mappings.yaml")
+
+    assert mappings.provenance, "path-mappings.yaml must carry provenance"
+    assert mappings.mappings, "path-mappings.yaml must carry mappings"
+    for remote_root, local_root in mappings.mappings.items():
+        assert remote_root.startswith("/")
+        assert local_root.startswith("/")
+    # the notebook's /mnt/photos view and the Pictures tree map onto
+    # /Volumes/photos-new (notebook.ipynb cell 8, reversed direction)
+    assert mappings.mappings["/mnt/photos"] == "/Volumes/photos-new"
+    assert (
+        mappings.mappings["/home/chris/Pictures"] == "/Volumes/photos-new/new-lighroom"
+    )
+
+
+def test_malformed_taxonomy_and_mappings_error(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "taxonomy.yaml").write_text(
+        "extension_classes:\n  image: [jpg]\nprovenance:\n  research: R9\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(exclusions.ExclusionConfigError, match="raw"):
+        exclusions.load_taxonomy(tmp_path / "taxonomy.yaml")
+
+    (tmp_path / "mappings.yaml").write_text(
+        "mappings: []\nprovenance:\n  notebook: cell 8\n", encoding="utf-8"
+    )
+    with pytest.raises(exclusions.ExclusionConfigError, match="mappings"):
+        exclusions.load_path_mappings(tmp_path / "mappings.yaml")

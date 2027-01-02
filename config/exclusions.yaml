@@ -1,0 +1,40 @@
+# Declarative exclusion rules (data-model.md ExclusionRule).
+#
+# Data only — no code-embedded rule tables (spec US4). These are hard
+# first-pass flags for classification, never scan filters (FR-001).
+# Disabled rules are reported in audits but never applied.
+version: 1
+provenance:
+  notebook: lightroom-darktable-donnager-development/notebook.ipynb
+  research: specs/002-consolidate-known-good-state/research.md (R8)
+  constants: src/lightroom_2_darktable/constants.py EXCLUDED_DIRS
+rules:
+  - id: excluded-dirs
+    source: >-
+      notebook.ipynb cell 31 (exclude list) consolidated with cell 2
+      (excluded_dirs) in src/lightroom_2_darktable/constants.py
+      EXCLUDED_DIRS (feature 001, FR-001)
+    matcher:
+      path_prefixes:
+        - /mnt/photos/bron-old
+        - /mnt/photos/new-lighroom/2024/2024-03-13
+        - /mnt/photos/new-lighroom/2024/2024-03-14
+        - /mnt/photos/new-lighroom/2024/2024-03-15
+        - /mnt/photos/new-lighroom/2024/2024-03-16
+        - /mnt/photos/chris-workcomputer-pictures-archive/IBM
+        - /mnt/photos/new/.dtrash
+    enabled: true
+  # Notebook-era analysis filter (notebook.ipynb cell 2, excluded_dirs):
+  # superseded by the consolidated view above — the whole-tree 2024
+  # exclusion would swallow the 3,846 genuine per-year imports (research
+  # R8) — so this rule is reported for audit but NOT applied.
+  - id: legacy-notebook-index-dirs
+    source: notebook.ipynb cell 2 (excluded_dirs, pre-consolidation analysis)
+    matcher:
+      path_prefixes:
+        - /mnt/photos/chris-old/.dtrash
+        - /mnt/photos/chris-old/IBM-collections
+        - /mnt/photos/new-lighroom/2024
+        - /mnt/photos/chris-workcomputer-pictures-archive/curated-photos/backgrounds-3rd-party
+        - /mnt/photos/chris-workcomputer-pictures-archive/luminar_stuff
+    enabled: false

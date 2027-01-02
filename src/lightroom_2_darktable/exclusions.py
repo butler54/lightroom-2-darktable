@@ -1,0 +1,574 @@
+# SPDX-FileCopyrightText: 2025-present Chris Butler <chris@thebutlers.me>
+#
+# SPDX-License-Identifier: Apache-2.0
+"""Declarative exclusion rules and config loaders (tasks.md T009/T020).
+
+All classification rules live in ``config/*.yaml`` with provenance —
+never code-embedded tables (spec US4). Exclusion rules are hard
+first-pass flags for classification, never scan filters (FR-001).
+Disabled rules are reported in audits but never applied
+(data-model.md ExclusionRule.enabled).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import pathlib
+import typing
+
+import yaml
+
+RULES_KEY = "rules"
+MATCHER_KEYS = frozenset({"path_prefixes", "extensions"})
+TAXONOMY_CLASSES = ("image", "raw", "movie", "metadata")
+AUDIT_SAMPLES = 3
+
+
+class ExclusionConfigError(ValueError):
+    """A declarative config file is malformed.
+
+    The message always names the file, the offending rule (id or index),
+    and the offending field, so configuration mistakes are actionable.
+    """
+
+
+@dataclasses.dataclass(frozen=True)
+class Matcher:
+    """Rule matcher: path prefixes and/or an extension set.
+
+    Prefixes are normalized to directory form (trailing slash) so
+    ``/mnt/photos/bron-old`` never matches ``/mnt/photos/bron-oldish``.
+    Extensions are matched lowercased against the path suffix.
+    """
+
+    path_prefixes: tuple[str, ...] = ()
+    extensions: frozenset[str] = frozenset()
+
+    def matches(self, path: str) -> bool:
+        """Check whether a path matches this matcher.
+
+        Args:
+            path: Path as seen at the source node.
+
+        Returns:
+            True when a prefix matches or the (lowercased) extension is
+            in the extension set.
+        """
+        for prefix in self.path_prefixes:
+            if path.startswith(prefix):
+                return True
+        extension = pathlib.PurePosixPath(path).suffix.lstrip(".").lower()
+        return extension in self.extensions
+
+
+@dataclasses.dataclass(frozen=True)
+class ExclusionRule:
+    """One declarative exclusion rule (data-model.md ExclusionRule)."""
+
+    id: str
+    source: str
+    matcher: Matcher
+    enabled: bool
+
+    def matches(self, path: str) -> bool:
+        """Check whether this rule's matcher matches a path.
+
+        Args:
+            path: Path as seen at the source node.
+
+        Returns:
+            True when the rule's matcher matches the path.
+        """
+        return self.matcher.matches(path)
+
+
+@dataclasses.dataclass(frozen=True)
+class Exclusion:
+    """One applied exclusion: the path and the rule that decided it."""
+
+    path: str
+    rule_id: str
+
+
+@dataclasses.dataclass(frozen=True)
+class RuleAudit:
+    """Per-rule audit row; disabled rules are listed, never applied.
+
+    ``match_count`` is the rule's hypothetical impact over the audited
+    paths (what it *would* exclude); :func:`apply_rules` only ever
+    applies enabled rules.
+    """
+
+    rule_id: str
+    source: str
+    enabled: bool
+    match_count: int
+    samples: tuple[str, ...]
+
+
+@dataclasses.dataclass(frozen=True)
+class Taxonomy:
+    """Extension taxonomy (config/taxonomy.yaml, research R9)."""
+
+    extension_classes: dict[str, frozenset[str]]
+    out_of_scope: frozenset[str]
+    lightroom_internal_suffixes: frozenset[str]
+    provenance: dict[str, str]
+
+
+@dataclasses.dataclass(frozen=True)
+class PathMappings:
+    """Display-hint mappings (config/path-mappings.yaml; hints only)."""
+
+    mappings: dict[str, str]
+    provenance: dict[str, str]
+
+
+def load_rules(config: pathlib.Path | str) -> list[ExclusionRule]:
+    """Load ExclusionRule records from a YAML file or directory of them.
+
+    Args:
+        config: A rules file, or a directory whose ``*.yaml``/``*.yml``
+            entries are all rules files (loaded in sorted name order).
+
+    Returns:
+        ExclusionRule records in load order.
+
+    Raises:
+        ExclusionConfigError: naming the file, rule, and offending field.
+    """
+    path = pathlib.Path(config)
+    files = _rule_files(path)
+    rules: list[ExclusionRule] = []
+    seen: dict[str, pathlib.Path] = {}
+    for file in files:
+        document = _read_yaml(file)
+        # provenance is mandatory in every rules file (T020)
+        _parse_provenance(file, document)
+        raw_rules = _require_rules_list(file, document)
+        for index, raw in enumerate(raw_rules):
+            rule = _parse_rule(file, index, raw)
+            if rule.id in seen:
+                msg = (
+                    f"{file}: rule '{rule.id}': duplicate rule id "
+                    f"(first defined in {seen[rule.id]})"
+                )
+                raise ExclusionConfigError(msg)
+            seen[rule.id] = file
+            rules.append(rule)
+    return rules
+
+
+def apply_rules(
+    rules: list[ExclusionRule], paths: typing.Iterable[str]
+) -> list[Exclusion]:
+    """Apply enabled rules to paths; the first matching rule decides.
+
+    Disabled rules are reported by :func:`audit_rules` but never applied
+    (data-model.md ExclusionRule.enabled).
+
+    Args:
+        rules: Loaded ExclusionRule records.
+        paths: Paths as seen at the source node.
+
+    Returns:
+        One :class:`Exclusion` per excluded path, carrying the deciding
+        rule id, in input order.
+    """
+    active = [rule for rule in rules if rule.enabled]
+    applied: list[Exclusion] = []
+    for path in paths:
+        for rule in active:
+            if rule.matches(path):
+                applied.append(Exclusion(path=path, rule_id=rule.id))
+                break
+    return applied
+
+
+def audit_rules(
+    rules: list[ExclusionRule], paths: typing.Iterable[str]
+) -> list[RuleAudit]:
+    """Report every rule — including disabled ones — with counts/samples.
+
+    Args:
+        rules: Loaded ExclusionRule records.
+        paths: Paths as seen at the source node.
+
+    Returns:
+        One :class:`RuleAudit` per rule in rule order. Disabled rules are
+        reported with their hypothetical impact but exclude nothing.
+    """
+    path_list = list(paths)
+    audits: list[RuleAudit] = []
+    for rule in rules:
+        matches = [path for path in path_list if rule.matches(path)]
+        audits.append(
+            RuleAudit(
+                rule_id=rule.id,
+                source=rule.source,
+                enabled=rule.enabled,
+                match_count=len(matches),
+                samples=tuple(matches[:AUDIT_SAMPLES]),
+            )
+        )
+    return audits
+
+
+def load_taxonomy(config: pathlib.Path | str) -> Taxonomy:
+    """Load and validate config/taxonomy.yaml (research R9).
+
+    Args:
+        config: Path to the taxonomy YAML file.
+
+    Returns:
+        A :class:`Taxonomy` with provenance.
+
+    Raises:
+        ExclusionConfigError: naming the file and offending field.
+    """
+    file = pathlib.Path(config)
+    document = _read_yaml(file)
+    if not isinstance(document, dict):
+        msg = f"{file}: top level must be a mapping"
+        raise ExclusionConfigError(msg)
+    provenance = _parse_provenance(file, document)
+
+    classes_raw = document.get("extension_classes")
+    if not isinstance(classes_raw, dict):
+        msg = f"{file}: field 'extension_classes' must be a mapping of class -> extension list"
+        raise ExclusionConfigError(msg)
+    classes: dict[str, frozenset[str]] = {}
+    for name in TAXONOMY_CLASSES:
+        raw_extensions = _string_list(
+            file, "taxonomy", f"extension_classes.{name}", classes_raw.get(name)
+        )
+        if not raw_extensions:
+            msg = f"{file}: extension_classes.{name} must list at least one extension"
+            raise ExclusionConfigError(msg)
+        classes[name] = frozenset(
+            extension.lower().lstrip(".") for extension in raw_extensions
+        )
+
+    out_of_scope = frozenset(
+        extension.lower().lstrip(".")
+        for extension in _string_list(
+            file, "taxonomy", "out_of_scope", document.get("out_of_scope")
+        )
+    )
+    for name, extensions in classes.items():
+        overlap = extensions & out_of_scope
+        if overlap:
+            msg = (
+                f"{file}: out_of_scope overlaps extension_classes.{name}: "
+                f"{', '.join(sorted(overlap))}"
+            )
+            raise ExclusionConfigError(msg)
+
+    internal_raw = document.get("lightroom_internal")
+    if not isinstance(internal_raw, dict):
+        msg = f"{file}: field 'lightroom_internal' must be a mapping with 'store_suffixes'"
+        raise ExclusionConfigError(msg)
+    suffixes = _string_list(
+        file,
+        "taxonomy",
+        "lightroom_internal.store_suffixes",
+        internal_raw.get("store_suffixes"),
+    )
+    return Taxonomy(
+        extension_classes=classes,
+        out_of_scope=out_of_scope,
+        lightroom_internal_suffixes=frozenset(suffixes),
+        provenance=provenance,
+    )
+
+
+def load_path_mappings(config: pathlib.Path | str) -> PathMappings:
+    """Load and validate config/path-mappings.yaml (FR-004: hints only).
+
+    Args:
+        config: Path to the path-mappings YAML file.
+
+    Returns:
+        A :class:`PathMappings` with provenance.
+
+    Raises:
+        ExclusionConfigError: naming the file and offending field.
+    """
+    file = pathlib.Path(config)
+    document = _read_yaml(file)
+    if not isinstance(document, dict):
+        msg = f"{file}: top level must be a mapping"
+        raise ExclusionConfigError(msg)
+    provenance = _parse_provenance(file, document)
+
+    raw = document.get("mappings")
+    if not isinstance(raw, dict) or not raw:
+        msg = f"{file}: field 'mappings' must be a non-empty mapping of remote -> local roots"
+        raise ExclusionConfigError(msg)
+    mappings: dict[str, str] = {}
+    for remote_root, local_root in raw.items():
+        if not isinstance(remote_root, str) or not isinstance(local_root, str):
+            msg = (
+                f"{file}: mappings entry '{remote_root}': must map a string remote root "
+                "to a string local root"
+            )
+            raise ExclusionConfigError(msg)
+        if not remote_root.strip() or not local_root.strip():
+            msg = f"{file}: mappings entry '{remote_root}': roots must be non-empty"
+            raise ExclusionConfigError(msg)
+        mappings[remote_root] = local_root
+    return PathMappings(mappings=mappings, provenance=provenance)
+
+
+# --- Parsing helpers (all errors name file, rule, and field) ---
+
+
+def _rule_files(path: pathlib.Path) -> list[pathlib.Path]:
+    """Collect the rules files for a config path.
+
+    Args:
+        path: A rules file or a directory of rules files.
+
+    Returns:
+        The rules files to load, in sorted name order for directories.
+
+    Raises:
+        ExclusionConfigError: If the path does not exist or a directory
+            holds no rules files.
+    """
+    if path.is_dir():
+        files = sorted(
+            entry
+            for entry in path.iterdir()
+            if entry.is_file() and entry.suffix in {".yaml", ".yml"}
+        )
+        if not files:
+            msg = f"{path}: no *.yaml rule files found"
+            raise ExclusionConfigError(msg)
+        return files
+    if path.is_file():
+        return [path]
+    msg = f"{path}: config path does not exist"
+    raise ExclusionConfigError(msg)
+
+
+def _read_yaml(file: pathlib.Path) -> object:
+    """Parse a YAML file.
+
+    Args:
+        file: The config file to parse.
+
+    Returns:
+        The parsed document (untyped; validated by the callers).
+
+    Raises:
+        ExclusionConfigError: If the file is not valid YAML.
+    """
+    try:
+        with file.open(encoding="utf-8") as handle:
+            loaded = yaml.safe_load(handle)
+    except yaml.YAMLError as error:
+        msg = f"{file}: invalid YAML: {error}"
+        raise ExclusionConfigError(msg) from error
+    return loaded
+
+
+def _parse_provenance(file: pathlib.Path, document: object) -> dict[str, str]:
+    """Require a non-empty provenance mapping (T020: provenance fields).
+
+    Args:
+        file: The config file being parsed (for error messages).
+        document: The parsed document.
+
+    Returns:
+        The provenance mapping of string keys to string values.
+
+    Raises:
+        ExclusionConfigError: If the document or its provenance field is
+            malformed or missing.
+    """
+    if not isinstance(document, dict):
+        msg = f"{file}: top level must be a mapping"
+        raise ExclusionConfigError(msg)
+    raw = document.get("provenance")
+    if not isinstance(raw, dict) or not raw:
+        msg = f"{file}: field 'provenance' must be a non-empty mapping (provenance is mandatory)"
+        raise ExclusionConfigError(msg)
+    provenance: dict[str, str] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            msg = f"{file}: provenance entry '{key}': must map a string key to a string value"
+            raise ExclusionConfigError(msg)
+        if not key.strip() or not value.strip():
+            msg = f"{file}: provenance entry '{key}': key and value must be non-empty"
+            raise ExclusionConfigError(msg)
+        provenance[key] = value
+    return provenance
+
+
+def _require_rules_list(file: pathlib.Path, document: object) -> list[object]:
+    """Require a top-level ``rules`` list in a rules document.
+
+    Args:
+        file: The config file being parsed (for error messages).
+        document: The parsed document.
+
+    Returns:
+        The raw rule entries, validated as a list.
+
+    Raises:
+        ExclusionConfigError: If the document or its rules field is
+            malformed.
+    """
+    if not isinstance(document, dict):
+        msg = f"{file}: top level must be a mapping with a '{RULES_KEY}' list"
+        raise ExclusionConfigError(msg)
+    raw = document.get(RULES_KEY)
+    if not isinstance(raw, list):
+        msg = f"{file}: field '{RULES_KEY}' must be a list"
+        raise ExclusionConfigError(msg)
+    return list(raw)
+
+
+def _parse_rule(file: pathlib.Path, index: int, raw: object) -> ExclusionRule:
+    """Parse and validate one rule mapping.
+
+    Args:
+        file: The config file being parsed (for error messages).
+        index: Zero-based position of the rule in its file.
+        raw: The parsed rule entry.
+
+    Returns:
+        The validated ExclusionRule record.
+
+    Raises:
+        ExclusionConfigError: naming the rule (id or index) and the
+            offending field.
+    """
+    where = f"rule #{index + 1}"
+    if not isinstance(raw, dict):
+        msg = f"{file}: {where}: must be a mapping"
+        raise ExclusionConfigError(msg)
+    rule_id = _string_field(file, where, raw, "id")
+    where = f"rule '{rule_id}'"
+    source = _string_field(file, where, raw, "source")
+    matcher = _parse_matcher(file, where, raw.get("matcher"))
+    enabled = raw.get("enabled")
+    if not isinstance(enabled, bool):
+        msg = f"{file}: {where}: field 'enabled' must be a boolean"
+        raise ExclusionConfigError(msg)
+    return ExclusionRule(id=rule_id, source=source, matcher=matcher, enabled=enabled)
+
+
+def _string_field(
+    file: pathlib.Path, where: str, raw: dict[object, object], field: str
+) -> str:
+    """Require a non-empty string field in a mapping.
+
+    Args:
+        file: The config file being parsed (for error messages).
+        where: Rule location description (e.g. ``rule 'excluded-dirs'``).
+        raw: The parsed mapping.
+        field: The field name to require.
+
+    Returns:
+        The field's string value.
+
+    Raises:
+        ExclusionConfigError: If the field is missing, not a string, or
+            empty.
+    """
+    value = raw.get(field)
+    if not isinstance(value, str) or not value.strip():
+        msg = f"{file}: {where}: field '{field}' must be a non-empty string"
+        raise ExclusionConfigError(msg)
+    return value
+
+
+def _parse_matcher(file: pathlib.Path, where: str, raw: object) -> Matcher:
+    """Parse and validate a rule's matcher mapping.
+
+    Args:
+        file: The config file being parsed (for error messages).
+        where: Rule location description (e.g. ``rule 'excluded-dirs'``).
+        raw: The parsed matcher value.
+
+    Returns:
+        The validated Matcher.
+
+    Raises:
+        ExclusionConfigError: naming the rule and the offending matcher
+            field.
+    """
+    if not isinstance(raw, dict):
+        msg = (
+            f"{file}: {where}: field 'matcher' must be a mapping with "
+            f"{' and/or '.join(sorted(MATCHER_KEYS))}"
+        )
+        raise ExclusionConfigError(msg)
+    unknown = sorted(str(key) for key in set(raw) - MATCHER_KEYS)
+    if unknown:
+        msg = f"{file}: {where}: matcher has unknown key(s): {', '.join(unknown)}"
+        raise ExclusionConfigError(msg)
+    prefixes = _string_list(
+        file, where, "matcher.path_prefixes", raw.get("path_prefixes")
+    )
+    extensions = _string_list(file, where, "matcher.extensions", raw.get("extensions"))
+    if not prefixes and not extensions:
+        msg = f"{file}: {where}: matcher needs at least one path prefix or extension"
+        raise ExclusionConfigError(msg)
+    return Matcher(
+        path_prefixes=tuple(_normalize_prefix(prefix) for prefix in prefixes),
+        extensions=frozenset(extension.lower().lstrip(".") for extension in extensions),
+    )
+
+
+def _normalize_prefix(prefix: str) -> str:
+    """Normalize a path prefix to directory form (trailing slash).
+
+    Args:
+        prefix: The configured path prefix.
+
+    Returns:
+        The prefix with a trailing slash (unless it is the root ``/``).
+    """
+    if prefix == "/":
+        return "/"
+    if prefix.endswith("/"):
+        return prefix
+    return prefix + "/"
+
+
+def _string_list(
+    file: pathlib.Path, where: str, field: str, value: object
+) -> list[str]:
+    """Require a list of non-empty strings (or a missing/None value).
+
+    Args:
+        file: The config file being parsed (for error messages).
+        where: Location description (e.g. ``rule 'excluded-dirs'``).
+        field: The field name to require.
+        value: The parsed value.
+
+    Returns:
+        The string items, or an empty list when the field is absent.
+
+    Raises:
+        ExclusionConfigError: If the value is not a list of non-empty
+            strings.
+    """
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        msg = f"{file}: {where}: field '{field}' must be a list"
+        raise ExclusionConfigError(msg)
+    items: list[str] = []
+    for index, item in enumerate(value):
+        if not isinstance(item, str) or not item.strip():
+            msg = (
+                f"{file}: {where}: field '{field}' item #{index + 1} "
+                "must be a non-empty string"
+            )
+            raise ExclusionConfigError(msg)
+        items.append(item)
+    return items
