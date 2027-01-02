@@ -3,6 +3,11 @@
 # Data only — no code-embedded rule tables (spec US4). These are hard
 # first-pass flags for classification, never scan filters (FR-001).
 # Disabled rules are reported in audits but never applied.
+#
+# Path prefixes stay in a single path space — the notebook's /mnt/photos
+# view. Candidates are translated across known path spaces before
+# matching (exclusions.match_candidates, issue #68), so there is no need
+# to also list /Volumes/photos-new translations here.
 version: 1
 provenance:
   notebook: lightroom-darktable-donnager-development/notebook.ipynb
