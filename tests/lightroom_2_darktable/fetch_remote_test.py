@@ -189,7 +189,7 @@ def test_fetch_remote_index_manifest_error_count(
             # one valid row, one sha-less row (unreadable at the source)
             pathlib.Path(args[3]).write_text(
                 GOOD_CSV
-                + "4,/mnt/photos/broken.jpg,jpg,broken.jpg,/mnt/photos,\n"
+                + "4,/mnt/photos/broken.jpg,jpg,broken.jpg,/mnt/photos,\n", encoding="utf-8"
             )
 
     fake_run, _calls = fake_run_factory(
