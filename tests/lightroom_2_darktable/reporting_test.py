@@ -133,7 +133,7 @@ def provenance() -> dict[str, str]:
 
 
 class TestExclusionsAudit:
-    """The exclusion audit report (FR-008, T027)."""
+    """The exclusion audit report (FR-008, T027a)."""
 
     def test_writes_report_under_reports_dir(self, tmp_path: Any) -> None:
         """The audit writes ``reports/exclusions-audit.md``."""
