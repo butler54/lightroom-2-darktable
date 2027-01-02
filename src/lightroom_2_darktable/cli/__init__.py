@@ -1220,10 +1220,6 @@ def audit(
         raise typer.Exit(code=2)
     frame = _read_parquet(index_path, "index")
     _require_columns(frame, reporting.INDEX_PATH_COLUMNS, f"index {index_path}")
-    # The audited universe is the in-scope image/movie rows only
-    # (FR-005); metadata/other rows (e.g. .DS_Store) are never
-    # exclusion candidates.
-    frame = frame[frame["extension_class"].isin(reporting.AUDIT_SCOPE_CLASSES)]
     try:
         rules = exclusions_mod.load_rules(rules_dir)
     except exclusions_mod.ExclusionConfigError as exc:
@@ -1240,8 +1236,11 @@ def audit(
             inputs={"index": index_path.as_posix(), "rules_dir": rules_dir.as_posix()}
         ),
     )
+    # reporting.write_exclusions_audit owns the FR-005 scope decision;
+    # mirror its in-scope count so the console matches the report.
+    audited = int(frame["extension_class"].isin(constants.IN_SCOPE_CLASSES).sum())
     console.out.print(
-        f"exclusions audit: {len(rules)} rules over {len(frame)} files "
+        f"exclusions audit: {len(rules)} rules over {audited} files "
         f"-> {report_path}"
     )
 

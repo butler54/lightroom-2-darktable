@@ -30,7 +30,7 @@ import typing
 
 import pandas as pd
 
-from lightroom_2_darktable import exclusions
+from lightroom_2_darktable import constants, exclusions
 from lightroom_2_darktable.__about__ import __version__
 from lightroom_2_darktable.primaries import GroupState
 
@@ -64,10 +64,6 @@ CANDIDATE_GROUP_COLUMNS = (
 # universe (FR-005), so wrong-shape frames fail clearly instead of
 # auditing out-of-scope rows.
 INDEX_PATH_COLUMNS = ("path", "extension_class")
-# The audited universe (FR-005 owner scope directive): exclusion rules
-# only ever target in-scope content, so metadata/other rows (e.g.
-# ``.DS_Store``, XMP sidecars — FR-015) are dropped before counting.
-AUDIT_SCOPE_CLASSES = frozenset({"image", "raw", "movie"})
 
 MIN_BUCKET = 1
 MAX_BUCKET = 8
@@ -142,7 +138,7 @@ def write_exclusions_audit(
         Path of the written ``exclusions-audit.md``.
     """
     _require_columns(index, INDEX_PATH_COLUMNS, "local index frame")
-    scoped = index[index["extension_class"].isin(AUDIT_SCOPE_CLASSES)]
+    scoped = index[index["extension_class"].isin(constants.IN_SCOPE_CLASSES)]
     paths = [str(path) for path in scoped["path"].tolist()]
     audits = exclusions.audit_rules(rules, paths)
     lines = [
