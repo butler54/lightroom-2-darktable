@@ -35,7 +35,10 @@ from __future__ import annotations
 import collections
 import dataclasses
 import struct
-from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 TIFF_MAGIC = b"II\x2a\x00"
 CR2_MARKER = b"CR"
@@ -163,6 +166,40 @@ def encode_rational(numerator: int, denominator: int) -> bytes:
     return struct.pack("<II", numerator, denominator)
 
 
+def encode_opcode_list(*opcodes: bytes) -> bytes:
+    """Encode a DNG opcode list, including its big-endian opcode count.
+
+    DNG opcode lists are big-endian regardless of the enclosing TIFF byte
+    order. Each argument must be one complete serialized opcode record
+    (opcode ID, version, flags, parameter byte count, and parameters).
+
+    Args:
+        opcodes: Complete serialized opcode records.
+
+    Returns:
+        The big-endian opcode count followed by the opcode records.
+    """
+    return struct.pack(">I", len(opcodes)) + b"".join(opcodes)
+
+
+def _trim_bounds_opcode(top: int, left: int, bottom: int, right: int) -> bytes:
+    """Serialize the DNG ``TrimBounds`` opcode (ID 6) with rational bounds.
+
+    Args:
+        top: Top crop coordinate in pixels.
+        left: Left crop coordinate in pixels.
+        bottom: Bottom crop coordinate in pixels.
+        right: Right crop coordinate in pixels.
+
+    Returns:
+        The complete serialized opcode record.
+    """
+    parameters = b"".join(
+        struct.pack(">II", value, 1) for value in (top, left, bottom, right)
+    )
+    return struct.pack(">IIII", 6, 0x01000000, 0, len(parameters)) + parameters
+
+
 # --- Builder internals: entry specs and the two-phase layout engine ---
 
 
@@ -205,24 +242,41 @@ class _Ifd:
     offset: int = -1
 
 
-def _check(condition: bool, message: str) -> None:
+def _check(condition: bool, message: str) -> None:  # noqa: FBT001
     """Raise ``ValueError`` unless the condition holds.
 
     Args:
         condition: The invariant to assert.
         message: The error text used when the invariant is violated.
+
+    Raises:
+        ValueError: If ``condition`` is false.
     """
     if not condition:
         raise ValueError(message)
 
 
 def _atom_size(atoms: Sequence[bytes | _Blob | _Ifd]) -> int:
-    """Return the rendered size of a value: literal length plus 4 per reference."""
+    """Calculate the rendered size of a value.
+
+    Args:
+        atoms: Literal bytes and offset references.
+
+    Returns:
+        Literal byte length plus four bytes per offset reference.
+    """
     return sum(len(atom) if isinstance(atom, bytes) else 4 for atom in atoms)
 
 
 def _render_atoms(atoms: Sequence[bytes | _Blob | _Ifd]) -> bytes:
-    """Render value atoms: literal bytes copied, references as LONG offsets."""
+    """Render value atoms as literal bytes and LONG offset references.
+
+    Args:
+        atoms: Literal bytes and offset references.
+
+    Returns:
+        The rendered value bytes.
+    """
     parts: list[bytes] = []
     for atom in atoms:
         if isinstance(atom, bytes):
@@ -233,7 +287,14 @@ def _render_atoms(atoms: Sequence[bytes | _Blob | _Ifd]) -> bytes:
 
 
 def _render_entry(entry: _Entry) -> bytes:
-    """Serialize one 12-byte IFD entry with its value field."""
+    """Serialize one 12-byte IFD entry with its value field.
+
+    Args:
+        entry: The entry to serialize.
+
+    Returns:
+        The packed entry and its inline or out-of-line value reference.
+    """
     if entry.value_blob is not None:
         field = encode_longs(entry.value_blob.offset)
     else:
@@ -242,7 +303,14 @@ def _render_entry(entry: _Entry) -> bytes:
 
 
 def _sorted_entries(entries: Sequence[_Entry]) -> list[_Entry]:
-    """Sort entries by tag (TIFF requires ascending order)."""
+    """Sort entries by tag (TIFF requires ascending order).
+
+    Args:
+        entries: The entries to sort.
+
+    Returns:
+        A new list ordered by ascending tag number.
+    """
     return sorted(entries, key=lambda entry: entry.tag)
 
 
@@ -325,7 +393,11 @@ def _pad_to(out: bytearray, offset: int) -> None:
 
 
 def _exif_ifd() -> _Ifd:
-    """A minimal EXIF sub-IFD (ExposureTime + ExifVersion)."""
+    """Build a minimal EXIF sub-IFD (ExposureTime + ExifVersion).
+
+    Returns:
+        An IFD with the EXIF mutation targets.
+    """
     return _Ifd(
         _sorted_entries([
             _Entry(
@@ -340,12 +412,23 @@ def _exif_ifd() -> _Ifd:
 
 
 def _gps_ifd() -> _Ifd:
-    """A minimal GPS sub-IFD (GPSLatitudeRef only)."""
+    """Build a minimal GPS sub-IFD (GPSLatitudeRef only).
+
+    Returns:
+        An IFD with the GPS mutation target.
+    """
     return _Ifd([_Entry(TAG_GPS_LATITUDE_REF, TYPE_ASCII, 2, (b"N\x00",))])
 
 
 def _basic_metadata_entries(description: str) -> list[_Entry]:
-    """The metadata tags every builder's IFD0 carries for mutation tests."""
+    """Build the metadata tags every builder's IFD0 carries.
+
+    Args:
+        description: The ImageDescription value.
+
+    Returns:
+        Entries for the common metadata mutation targets.
+    """
     description_value = encode_ascii(description)
     return [
         _Entry(
@@ -360,7 +443,16 @@ def _basic_metadata_entries(description: str) -> list[_Entry]:
 
 
 def _metadata_entries(description: str, exif: _Ifd, gps: _Ifd) -> list[_Entry]:
-    """IFD0 metadata: description, orientation, XMP, EXIF, and GPS pointers."""
+    """Build IFD0 metadata including EXIF and GPS pointers.
+
+    Args:
+        description: The ImageDescription value.
+        exif: The EXIF sub-IFD to reference.
+        gps: The GPS sub-IFD to reference.
+
+    Returns:
+        Entries for the common metadata and sub-IFD pointers.
+    """
     return [
         *_basic_metadata_entries(description),
         _Entry(TAG_EXIF_IFD, TYPE_LONG, 1, (exif,)),
@@ -374,7 +466,17 @@ def _geometry_entries(
     payload: _Blob,
     photometric: int = PHOTOMETRIC_BLACK_IS_ZERO,
 ) -> list[_Entry]:
-    """Uncompressed single-strip geometry tags referencing ``payload``."""
+    """Build uncompressed single-strip geometry tags.
+
+    Args:
+        width: Image width in pixels.
+        height: Image height in pixels.
+        payload: The strip payload reference.
+        photometric: PhotometricInterpretation value.
+
+    Returns:
+        Geometry entries referencing ``payload``.
+    """
     return [
         _Entry(TAG_IMAGE_WIDTH, TYPE_SHORT, 1, (encode_shorts(width),)),
         _Entry(TAG_IMAGE_LENGTH, TYPE_SHORT, 1, (encode_shorts(height),)),
@@ -428,15 +530,25 @@ def build_dng() -> bytes:
     preview = synth_payload(4, 3, seed=29)
     raw_strip = _Blob(raw)
     preview_strip = _Blob(preview)
-    opcodes1 = _Blob(encode_ascii("l2d-opcodes-1"))
-    opcodes2 = _Blob(encode_ascii("l2d-opcodes-2"))
-    opcodes3 = _Blob(encode_ascii("l2d-opcodes-3"))
+    opcodes1 = _Blob(encode_opcode_list(_trim_bounds_opcode(0, 0, 6, 8)))
+    opcodes2 = _Blob(encode_opcode_list(_trim_bounds_opcode(0, 0, 6, 7)))
+    opcodes3 = _Blob(encode_opcode_list(_trim_bounds_opcode(0, 0, 3, 4)))
     raw_ifd = _Ifd(
         _sorted_entries([
             _Entry(TAG_NEW_SUBFILE_TYPE, TYPE_LONG, 1, (encode_longs(0),)),
             *_geometry_entries(8, 6, raw_strip, photometric=PHOTOMETRIC_CFA),
-            _Entry(TAG_OPCODE_LIST2, TYPE_BYTE, len(opcodes2.data), (opcodes2,)),
-            _Entry(TAG_OPCODE_LIST3, TYPE_BYTE, len(opcodes3.data), (opcodes3,)),
+            _Entry(
+                TAG_OPCODE_LIST2,
+                TYPE_UNDEFINED,
+                len(opcodes2.data),
+                (opcodes2,),
+            ),
+            _Entry(
+                TAG_OPCODE_LIST3,
+                TYPE_UNDEFINED,
+                len(opcodes3.data),
+                (opcodes3,),
+            ),
         ])
     )
     preview_ifd = _Ifd(
@@ -452,7 +564,12 @@ def build_dng() -> bytes:
             *_metadata_entries("l2d synthetic dng", exif, gps),
             _Entry(TAG_DNG_VERSION, TYPE_BYTE, 4, (b"\x01\x04\x00\x00",)),
             _Entry(TAG_SUB_IFDS, TYPE_LONG, 2, (raw_ifd, preview_ifd)),
-            _Entry(TAG_OPCODE_LIST1, TYPE_BYTE, len(opcodes1.data), (opcodes1,)),
+            _Entry(
+                TAG_OPCODE_LIST1,
+                TYPE_UNDEFINED,
+                len(opcodes1.data),
+                (opcodes1,),
+            ),
         ])
     )
     header = TIFF_MAGIC + encode_longs(8)
@@ -501,19 +618,20 @@ def build_arw() -> bytes:
     The raw SubIFD (research R3) contains both strip (273/279) and tile
     (322/323/324/325) tags over different payloads, so tests can verify
     that tile data is selected when the tile tags are complete and that
-    strip bytes alone are not hashed.
+    strip bytes alone are not hashed. The raw raster is 8x4 pixels and is
+    covered by one valid 16x16 tile.
 
     Returns:
         The serialized stream; deterministic across calls.
     """
     strip = _Blob(synth_payload(8, 4, seed=43))
-    tile = _Blob(synth_payload(16, 3, seed=47))
+    tile = _Blob(synth_payload(16, 16, seed=47))
     raw_ifd = _Ifd(
         _sorted_entries([
             _Entry(TAG_NEW_SUBFILE_TYPE, TYPE_LONG, 1, (encode_longs(0),)),
             *_geometry_entries(8, 4, strip),
             _Entry(TAG_TILE_WIDTH, TYPE_SHORT, 1, (encode_shorts(16),)),
-            _Entry(TAG_TILE_LENGTH, TYPE_SHORT, 1, (encode_shorts(3),)),
+            _Entry(TAG_TILE_LENGTH, TYPE_SHORT, 1, (encode_shorts(16),)),
             _Entry(TAG_TILE_OFFSETS, TYPE_LONG, 1, (tile,)),
             _Entry(TAG_TILE_BYTE_COUNTS, TYPE_LONG, 1, (encode_longs(len(tile.data)),)),
         ])
@@ -544,14 +662,30 @@ class _RawEntry:
 
 
 def _u16(stream: bytes, offset: int) -> int:
-    """Read a bounds-checked little-endian uint16."""
+    """Read a bounds-checked little-endian uint16.
+
+    Args:
+        stream: The TIFF-family bytes.
+        offset: Byte offset of the value.
+
+    Returns:
+        The decoded unsigned 16-bit integer.
+    """
     _check(offset >= 0 and offset + 2 <= len(stream), f"offset {offset} out of range")
     value: int = struct.unpack_from("<H", stream, offset)[0]
     return value
 
 
 def _u32(stream: bytes, offset: int) -> int:
-    """Read a bounds-checked little-endian uint32."""
+    """Read a bounds-checked little-endian uint32.
+
+    Args:
+        stream: The TIFF-family bytes.
+        offset: Byte offset of the value.
+
+    Returns:
+        The decoded unsigned 32-bit integer.
+    """
     _check(offset >= 0 and offset + 4 <= len(stream), f"offset {offset} out of range")
     value: int = struct.unpack_from("<I", stream, offset)[0]
     return value
@@ -577,7 +711,9 @@ def _read_ifd(stream: bytes, offset: int) -> tuple[tuple[_RawEntry, ...], int]:
         ValueError: The IFD or any entry value is out of bounds or uses
             an unknown field type.
     """
-    _check(offset >= 8, f"IFD offset {offset} inside the header")
+    if offset < 8:
+        message = f"IFD offset {offset} inside the header"
+        raise ValueError(message)
     count = _u16(stream, offset)
     end = offset + 2 + 12 * count + 4
     _check(end <= len(stream), f"IFD at {offset} runs past the end of the stream")
@@ -603,7 +739,14 @@ def _read_ifd(stream: bytes, offset: int) -> tuple[tuple[_RawEntry, ...], int]:
 
 
 def _unpack_longs(entry: _RawEntry) -> list[int]:
-    """Unpack a LONG-array entry value."""
+    """Unpack a LONG-array entry value.
+
+    Args:
+        entry: The parsed entry to unpack.
+
+    Returns:
+        The entry's little-endian LONG values.
+    """
     _check(entry.field_type == TYPE_LONG, f"tag {entry.tag} is not a LONG array")
     _check(len(entry.value) == 4 * entry.count, f"tag {entry.tag} value size mismatch")
     return list(struct.unpack(f"<{entry.count}I", entry.value))
@@ -632,20 +775,29 @@ def ifd_offsets(stream: bytes) -> list[int]:
     pending = collections.deque([_u32(stream, 4)])
     while pending:
         offset = pending.popleft()
-        _check(offset not in seen, f"cyclic IFD reference at {offset}")
+        if offset in seen:
+            message = f"cyclic IFD reference at {offset}"
+            raise ValueError(message)
         seen.add(offset)
         offsets.append(offset)
         entries, next_offset = _read_ifd(stream, offset)
         if next_offset:
             pending.append(next_offset)
         for entry in entries:
-            if entry.tag in (TAG_SUB_IFDS, TAG_EXIF_IFD, TAG_GPS_IFD):
+            if entry.tag in {TAG_SUB_IFDS, TAG_EXIF_IFD, TAG_GPS_IFD}:
                 pending.extend(_unpack_longs(entry))
     return offsets
 
 
 def _subfile_type(entries: Sequence[_RawEntry]) -> int:
-    """Read NewSubfileType from IFD entries (missing means full-resolution)."""
+    """Read NewSubfileType from IFD entries.
+
+    Args:
+        entries: The IFD entries to inspect.
+
+    Returns:
+        The NewSubfileType value, or zero when the tag is absent.
+    """
     entry = next((item for item in entries if item.tag == TAG_NEW_SUBFILE_TYPE), None)
     if entry is None:
         return 0
@@ -664,6 +816,16 @@ def _ranges_from_entries(
 
     Tiles win when all four tile tags are present (never strips and
     tiles together); otherwise strips are used.
+
+    Args:
+        stream: The TIFF-family bytes.
+        entries: The IFD entries to inspect.
+
+    Returns:
+        ``(offset, length)`` pairs in strip/tile order.
+
+    Raises:
+        ValueError: The IFD has no complete strip or tile data.
     """
     by_tag = {entry.tag: entry for entry in entries}
     if all(
@@ -681,7 +843,8 @@ def _ranges_from_entries(
         offsets = _unpack_longs(by_tag[TAG_STRIP_OFFSETS])
         counts = _unpack_longs(by_tag[TAG_STRIP_BYTE_COUNTS])
     else:
-        raise ValueError("IFD has neither strip nor tile data")
+        message = "IFD has neither strip nor tile data"
+        raise ValueError(message)
     _check(len(offsets) == len(counts), "offset/count length mismatch")
     ranges = list(zip(offsets, counts))
     for offset, length in ranges:
@@ -696,7 +859,7 @@ def raw_data_ranges(stream: bytes) -> list[tuple[int, int]]:
     """Locate the raw image-data byte ranges per the research R3 selection.
 
     CR2 uses the raw IFD pointed to by the header offset at byte 12;
-    otherwise a full-resolution SubIFD (NewSubfileType 0) is preferred
+    otherwise a SubIFD whose NewSubfileType bit 0 is clear is preferred
     over IFD0, so reduced-resolution previews are skipped.
 
     Args:
@@ -719,9 +882,10 @@ def raw_data_ranges(stream: bytes) -> list[tuple[int, int]]:
     if sub_ifds is not None:
         for sub_offset in _unpack_longs(sub_ifds):
             sub_entries, _ = _read_ifd(stream, sub_offset)
-            if _subfile_type(sub_entries) == 0:
+            if (_subfile_type(sub_entries) & 1) == 0:
                 return _ranges_from_entries(stream, sub_entries)
-        raise ValueError("no full-resolution SubIFD found")
+        message = "no full-resolution SubIFD found"
+        raise ValueError(message)
     return _ranges_from_entries(stream, entries)
 
 
@@ -743,7 +907,9 @@ def mutate_strip_byte(stream: bytes, *, index: int = 0, xor: int = 0xFF) -> byte
         ValueError: The stream is malformed or ``index`` is outside the
             raw data.
     """
-    _check(index >= 0, f"index {index} outside the raw data")
+    if index < 0:
+        message = f"index {index} outside the raw data"
+        raise ValueError(message)
     ranges = raw_data_ranges(stream)
     position = index
     absolute = -1
@@ -791,10 +957,9 @@ def set_tag(
         ValueError: The stream is malformed or the tag is missing.
     """
     offsets = ifd_offsets(stream)
-    _check(
-        0 <= ifd_index < len(offsets),
-        f"no IFD {ifd_index} in a stream of {len(offsets)} IFDs",
-    )
+    if not 0 <= ifd_index < len(offsets):
+        message = f"no IFD {ifd_index} in a stream of {len(offsets)} IFDs"
+        raise ValueError(message)
     ifd_offset = offsets[ifd_index]
     entries, _ = _read_ifd(stream, ifd_offset)
     entry_position = -1

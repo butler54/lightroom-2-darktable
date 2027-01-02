@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import collections
 import struct
-from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from tests.lightroom_2_darktable.fixtures import tiff_builder
+from .fixtures import tiff_builder
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 BUILDERS: dict[str, Callable[[], bytes]] = {
     "tiff": tiff_builder.build_tiff,
@@ -34,14 +36,16 @@ _TAGS = dict[int, _ENTRY]
 
 def _u16(stream: bytes, offset: int) -> int:
     if offset < 0 or offset + 2 > len(stream):
-        raise ValueError(f"offset {offset} out of range")
+        message = f"offset {offset} out of range"
+        raise ValueError(message)
     value: int = struct.unpack_from("<H", stream, offset)[0]
     return value
 
 
 def _u32(stream: bytes, offset: int) -> int:
     if offset < 0 or offset + 4 > len(stream):
-        raise ValueError(f"offset {offset} out of range")
+        message = f"offset {offset} out of range"
+        raise ValueError(message)
     value: int = struct.unpack_from("<I", stream, offset)[0]
     return value
 
@@ -50,17 +54,31 @@ def _type_size(field_type: int) -> int:
     try:
         return _TYPE_SIZES[field_type]
     except KeyError:
-        raise ValueError(f"unknown field type {field_type}") from None
+        message = f"unknown field type {field_type}"
+        raise ValueError(message) from None
 
 
 def _read_ifd(stream: bytes, offset: int) -> tuple[_TAGS, int]:
-    """Read one IFD: tag -> (type, count, value), plus the next-IFD offset."""
+    """Read one IFD into a tag mapping plus the next-IFD offset.
+
+    Args:
+        stream: The TIFF-family bytes.
+        offset: Byte offset of the IFD.
+
+    Returns:
+        The tag mapping and next-IFD offset.
+
+    Raises:
+        ValueError: The IFD or an entry value is malformed.
+    """
     if offset < 8:
-        raise ValueError("IFD offset inside header")
+        message = "IFD offset inside header"
+        raise ValueError(message)
     count = _u16(stream, offset)
     end = offset + 2 + 12 * count + 4
     if end > len(stream):
-        raise ValueError("IFD runs past end of stream")
+        message = "IFD runs past end of stream"
+        raise ValueError(message)
     tags: _TAGS = {}
     order: list[int] = []
     for index in range(count):
@@ -74,32 +92,43 @@ def _read_ifd(stream: bytes, offset: int) -> tuple[_TAGS, int]:
         else:
             value_offset = _u32(stream, position + 8)
             if value_offset + size > len(stream):
-                raise ValueError("tag value runs past end of stream")
+                message = "tag value runs past end of stream"
+                raise ValueError(message)
             value = stream[value_offset : value_offset + size]
         if tag in tags:
-            raise ValueError(f"duplicate tag {tag}")
+            message = f"duplicate tag {tag}"
+            raise ValueError(message)
         tags[tag] = (field_type, entry_count, value)
         order.append(tag)
     if order != sorted(order):
-        raise ValueError("IFD entries are not sorted by tag")
+        message = "IFD entries are not sorted by tag"
+        raise ValueError(message)
     return tags, _u32(stream, offset + 2 + 12 * count)
 
 
 def _parse(stream: bytes) -> dict[int, _TAGS]:
     """Walk the header, next-IFD chain, and SubIFD/EXIF/GPS references.
 
-    Returns a mapping of IFD offset to its parsed tags; raises
-    ValueError on any malformed structure.
+    Args:
+        stream: The TIFF-family bytes.
+
+    Returns:
+        A mapping of IFD offset to its parsed tags.
+
+    Raises:
+        ValueError: The stream has a malformed structure.
     """
     if len(stream) < 8 or stream[:4] != _MAGIC:
-        raise ValueError("bad TIFF header")
+        message = "bad TIFF header"
+        raise ValueError(message)
     parsed: dict[int, _TAGS] = {}
     seen: set[int] = set()
     pending = collections.deque([_u32(stream, 4)])
     while pending:
         offset = pending.popleft()
         if offset in seen:
-            raise ValueError("cyclic IFD reference")
+            message = "cyclic IFD reference"
+            raise ValueError(message)
         seen.add(offset)
         tags, next_offset = _read_ifd(stream, offset)
         parsed[offset] = tags
@@ -132,18 +161,70 @@ def _tile_data(stream: bytes, tags: _TAGS) -> bytes:
     return _read_ranges(stream, _longs(tags[324]), _longs(tags[325]))
 
 
+def _parse_opcode_list(entry: _ENTRY) -> list[tuple[int, int, int, bytes]]:
+    """Validate and decode a DNG opcode-list entry.
+
+    Args:
+        entry: The parsed TIFF entry, whose value starts with a big-endian
+            opcode count.
+
+    Returns:
+        ``(opcode ID, version, flags, parameters)`` tuples in list order.
+    """
+    field_type, count, value = entry
+    assert field_type == tiff_builder.TYPE_UNDEFINED
+    assert count == len(value)
+    assert len(value) >= 4
+
+    opcode_count = struct.unpack_from(">I", value, 0)[0]
+    cursor = 4
+    opcodes: list[tuple[int, int, int, bytes]] = []
+    for _ in range(opcode_count):
+        assert cursor + 16 <= len(value)
+        opcode_id, version, flags, parameter_size = struct.unpack_from(
+            ">IIII", value, cursor
+        )
+        cursor += 16
+        assert cursor + parameter_size <= len(value)
+        parameters = value[cursor : cursor + parameter_size]
+        opcodes.append((opcode_id, version, flags, parameters))
+        cursor += parameter_size
+    assert cursor == len(value)
+    return opcodes
+
+
 def _entry_position(stream: bytes, tag: int, ifd_offset: int) -> int:
-    """Byte position of one entry within the IFD at ``ifd_offset``."""
+    """Find an entry's byte position within an IFD.
+
+    Args:
+        stream: The TIFF-family bytes.
+        tag: The tag to find.
+        ifd_offset: Byte offset of the IFD.
+
+    Returns:
+        The entry's byte position.
+
+    Raises:
+        AssertionError: The tag is absent from the IFD.
+    """
     count = _u16(stream, ifd_offset)
     for index in range(count):
         position = ifd_offset + 2 + 12 * index
         if _u16(stream, position) == tag:
             return position
-    raise AssertionError(f"tag {tag} not found")
+    message = f"tag {tag} not found"
+    raise AssertionError(message)
 
 
 def _raw_payload(stream: bytes) -> bytes:
-    """The selected raw image data, read back via the local parser."""
+    """Read the selected raw image data via the local parser.
+
+    Args:
+        stream: The TIFF-family bytes.
+
+    Returns:
+        The concatenated raw strip/tile bytes.
+    """
     ranges = tiff_builder.raw_data_ranges(stream)
     return b"".join(stream[offset : offset + length] for offset, length in ranges)
 
@@ -180,7 +261,6 @@ def test_build_dng_roundtrip() -> None:
     ifd_tags = parsed[8]
 
     assert ifd_tags[50706][2] == b"\x01\x04\x00\x00"
-    assert ifd_tags[51008][2] == b"l2d-opcodes-1\x00"
 
     raw_offset, preview_offset = _longs(ifd_tags[330])
     raw_tags = parsed[raw_offset]
@@ -188,8 +268,17 @@ def test_build_dng_roundtrip() -> None:
     assert _longs(raw_tags[254])[0] == 0
     assert _longs(preview_tags[254])[0] == 1
 
-    assert raw_tags[51009][2] == b"l2d-opcodes-2\x00"
-    assert raw_tags[51022][2] == b"l2d-opcodes-3\x00"
+    opcode_entries = (
+        ifd_tags[tiff_builder.TAG_OPCODE_LIST1],
+        raw_tags[tiff_builder.TAG_OPCODE_LIST2],
+        raw_tags[tiff_builder.TAG_OPCODE_LIST3],
+    )
+    for entry in opcode_entries:
+        opcodes = _parse_opcode_list(entry)
+        assert len(opcodes) == 1
+        assert opcodes[0][0] == 6  # TrimBounds
+        assert len(opcodes[0][3]) == 32  # four big-endian RATIONAL bounds
+    assert len({entry[2] for entry in opcode_entries}) == 3
 
     raw_data = _strip_data(stream, raw_tags)
     preview_data = _strip_data(stream, preview_tags)
@@ -229,8 +318,22 @@ def test_build_arw_roundtrip() -> None:
     strip_data = _strip_data(stream, raw_tags)
     tile_data = _tile_data(stream, raw_tags)
     assert strip_data == tiff_builder.synth_payload(8, 4, seed=43)
-    assert tile_data == tiff_builder.synth_payload(16, 3, seed=47)
+    assert tile_data == tiff_builder.synth_payload(16, 16, seed=47)
     assert strip_data != tile_data
+
+    tile_width = struct.unpack("<H", raw_tags[322][2])[0]
+    tile_length = struct.unpack("<H", raw_tags[323][2])[0]
+    image_width = struct.unpack("<H", raw_tags[256][2])[0]
+    image_length = struct.unpack("<H", raw_tags[257][2])[0]
+    expected_tiles = ((image_width + tile_width - 1) // tile_width) * (
+        (image_length + tile_length - 1) // tile_length
+    )
+    tile_offsets = _longs(raw_tags[324])
+    tile_counts = _longs(raw_tags[325])
+    assert len(tile_offsets) == expected_tiles
+    assert len(tile_counts) == expected_tiles
+    assert sum(tile_counts) == tile_width * tile_length
+    assert len(tile_data) == sum(tile_counts)
 
 
 @pytest.mark.parametrize("name", sorted(BUILDERS))
@@ -265,7 +368,16 @@ def test_ifd_offsets_canonical_order() -> None:
 
 
 def _next_chain(stream: bytes, first: int, hops: int) -> list[int]:
-    """Follow next-IFD pointers for ``hops`` hops from ``first``."""
+    """Follow next-IFD pointers.
+
+    Args:
+        stream: The TIFF-family bytes.
+        first: Starting IFD offset.
+        hops: Number of next-IFD pointers to follow.
+
+    Returns:
+        The visited IFD offsets in chain order.
+    """
     offsets: list[int] = []
     offset = first
     for _ in range(hops):
@@ -305,6 +417,36 @@ def test_raw_data_ranges_selection() -> None:
     tile_range = (_longs(arw_raw_tags[324])[0], _longs(arw_raw_tags[325])[0])
     assert tiff_builder.raw_data_ranges(arw) == [tile_range]
     assert strip_range != tile_range  # tiles win when both are present
+
+
+def test_raw_data_ranges_uses_newsubfile_type_bit_zero() -> None:
+    stream = tiff_builder.build_dng()
+    raw_offset = _longs(_parse(stream)[8][330])[0]
+    raw_tags = _parse(stream)[raw_offset]
+    raw_range = (_longs(raw_tags[273])[0], _longs(raw_tags[279])[0])
+
+    # Bit 1 (full-resolution page) is independent of bit 0 (reduced image).
+    flagged_full_resolution = tiff_builder.set_tag(
+        stream,
+        tiff_builder.TAG_NEW_SUBFILE_TYPE,
+        tiff_builder.TYPE_LONG,
+        1,
+        tiff_builder.encode_longs(2),
+        ifd_index=1,
+    )
+    assert tiff_builder.raw_data_ranges(flagged_full_resolution) == [raw_range]
+
+    # The reduced-resolution SubIFD is skipped even if no full-size one remains.
+    reduced = tiff_builder.set_tag(
+        stream,
+        tiff_builder.TAG_NEW_SUBFILE_TYPE,
+        tiff_builder.TYPE_LONG,
+        1,
+        tiff_builder.encode_longs(1),
+        ifd_index=1,
+    )
+    with pytest.raises(ValueError, match="no full-resolution SubIFD"):
+        tiff_builder.raw_data_ranges(reduced)
 
 
 @pytest.mark.parametrize("name", sorted(BUILDERS))
@@ -410,13 +552,35 @@ def test_set_tag_reaches_exif_and_gps_subifds() -> None:
 
 def test_set_tag_dng_opcode_list() -> None:
     stream = tiff_builder.build_dng()
+    original_ifd0, _ = _read_ifd(stream, 8)
     raw_offset = _longs(_parse(stream)[8][330])[0]
-    opcodes = b"\x00\x01opcodes-2-rewritten"
+    original_raw_tags, _ = _read_ifd(stream, raw_offset)
+    opcodes = tiff_builder.encode_opcode_list()
     mutated = tiff_builder.set_tag(
-        stream, 51009, tiff_builder.TYPE_BYTE, len(opcodes), opcodes, ifd_index=1
+        stream,
+        tiff_builder.TAG_OPCODE_LIST2,
+        tiff_builder.TYPE_UNDEFINED,
+        len(opcodes),
+        opcodes,
+        ifd_index=1,
     )
     raw_tags, _ = _read_ifd(mutated, raw_offset)
-    assert raw_tags[51009][2] == opcodes
+    assert raw_tags[tiff_builder.TAG_OPCODE_LIST2] == (
+        tiff_builder.TYPE_UNDEFINED,
+        len(opcodes),
+        opcodes,
+    )
+    assert _parse_opcode_list(raw_tags[tiff_builder.TAG_OPCODE_LIST2]) == []
+    assert (
+        raw_tags[tiff_builder.TAG_OPCODE_LIST3]
+        == original_raw_tags[tiff_builder.TAG_OPCODE_LIST3]
+    )
+    mutated_ifd0, _ = _read_ifd(mutated, 8)
+    assert (
+        mutated_ifd0[tiff_builder.TAG_OPCODE_LIST1]
+        == original_ifd0[tiff_builder.TAG_OPCODE_LIST1]
+    )
+    assert _raw_payload(mutated) == _raw_payload(stream)
 
 
 def test_set_tag_missing_tag_raises() -> None:
@@ -468,7 +632,8 @@ def _corrupt_variant(name: str) -> bytes:
             + struct.pack("<I", 10_000)
             + stream[counts_entry + 12 :]
         )
-    raise AssertionError(f"unknown variant {name}")
+    message = f"unknown variant {name}"
+    raise AssertionError(message)
 
 
 CHECKS: dict[str, Callable[[bytes], Any]] = {
@@ -501,5 +666,5 @@ _ALL = tuple(sorted(CHECKS))
 def test_corrupt_streams_fail_cleanly(name: str, failing: tuple[str, ...]) -> None:
     stream = _corrupt_variant(name)
     for check_name in failing:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match=r"TIFF|IFD|offset|tag|payload"):
             CHECKS[check_name](stream)
