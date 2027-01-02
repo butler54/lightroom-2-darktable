@@ -63,15 +63,22 @@ This has led to a desire to migrate to [darktable](https://www.darktable.org/) w
 Read-only analysis of the photo library against the current Lightroom
 catalog. It never moves, renames, or deletes anything — all outputs are
 parquet tables plus summaries written under the XDG data directory
-(`~/Library/Application Support/lightroom_2_darktable/runs/<timestamp>/`).
+(`~/Library/Application Support/lightroom_2_darktable/runs/<timestamp>/`),
+plus markdown reports committed under `reports/`.
 Final deletion always remains an explicit human action (project
 constitution, `.specify/memory/constitution.md`).
 
 ```shell
 hatch shell
-l2d scan       # index /Volumes/photos-new and hash relevant files (ray-parallel)
-l2d qualify    # missing-on-disk, unknown-to-Lightroom, companions, duplicates
-l2d replicate  # score the nas index (relevant_files.csv) replication by sha256
+l2d scan               # index /Volumes/photos-new and hash relevant files (ray-parallel)
+l2d qualify            # missing-on-disk, unknown-to-Lightroom, companions, duplicates
+l2d replicate          # score the nas index (relevant_files.csv) replication by sha256
+l2d content-hash       # metadata-stripped content hashes for the unmatched remainder
+l2d bucket23 propose   # draft the bucket-2/3 rule from the on-disk trees (approved_by: null)
+l2d bucket23 approve   # stamp owner approval + version on the reviewed draft
+l2d classify           # assign every known file to exactly one bucket (needs the approved rule)
+l2d primaries          # group remote candidates for catalog-missing primaries (--confirm/--copy)
+l2d exclusions audit   # per-rule exclusion audit -> reports/exclusions-audit.md
 ```
 
 Optional (never run by default; only when a gap is discovered):
@@ -84,8 +91,36 @@ Runs the stdlib-only indexer ON the remote node and repatriates only the
 resulting CSV (constitution Principle V: remote collection runs on the
 source node).
 
-Exit codes: `0` success, `2` bad/missing input (e.g. volume not mounted),
+Exit codes: `0` success, `2` bad/missing input (e.g. volume not mounted,
+missing catalog/index/rules, or an unapproved bucket-2/3 rule),
 `3` completed but some files were unreadable (count in the summary).
+
+### The eight-bucket model (`l2d classify`)
+
+Every known file (image/raw/movie) is assigned to exactly one bucket
+(spec 002 US2):
+
+1. correctly in the consolidated Lightroom catalog and present on photos-new
+1. on photos-new, not in Lightroom — a legitimate export per the approved rule
+1. on photos-new, not in Lightroom — needs import per the approved rule
+1. not on photos-new — the minimum viable set, with remote candidate sources
+1. not on photos-new — covered by an enabled declarative discard rule
+1. not on photos-new, but content-equivalent to a file that is (no copy needed)
+1. unknown — surfaced for owner review and driven to zero
+1. known missing everywhere (terminal; requires a recorded owner decision)
+
+The bucket-2/3 rule (`config/bucket23.yaml`) is owner-approved declarative
+data: `l2d bucket23 propose` inventories the tree and writes a **draft**
+(`approved_by: null`); nothing is assigned to bucket 2 or 3 until the
+owner runs `l2d bucket23 approve` (FR-004). `l2d classify` fails closed
+(exit 2) while the rule is missing or a draft, writes `buckets.parquet`
+plus `reports/bucket-matrix.md` per run.
+
+`l2d primaries` groups remote candidates for the ~40 catalog-missing
+primaries by filename + directory + EXIF capture date. Decisions are
+owner-driven: `--confirm GROUP [--copy]` copies (never moves) an accepted
+candidate to the exact catalog path, `--reject GROUP` discards it, and
+`--unresolved GROUP` records the terminal bucket-8 decision.
 
 ## License
 
