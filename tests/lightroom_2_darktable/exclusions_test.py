@@ -4,12 +4,20 @@
 """Tests for the declarative exclusion-rule config (tasks.md T006/T009/T020).
 
 Covers the ExclusionRule loader/validator, application semantics (rule id
+
+recorded per exclusion, disabled rules reported but never applied),
+path-space normalization before matching (issue #68), malformed-config
+errors that name file/rule/field, and the production ``config/`` files'
+schema + provenance (research R9 taxonomy values, the notebook's
+excluded directories, display-hint mappings). All data is
+
 recorded per exclusion with first-match-wins attribution, disabled rules
 reported but never applied), strict schema validation (version, unknown
 taxonomy keys, disjoint extension classes, required out_of_scope),
 malformed-config errors that name file/rule/field, and the production
 ``config/`` files' schema + provenance (research R9 taxonomy values, the
 notebook's excluded directories, display-hint mappings). All data is
+
 fixture/synthetic: no /Volumes/photos-new or remote access (issue #56).
 
 The agreement tests (issue #67) additionally gate ``constants.py``'s
@@ -160,6 +168,30 @@ def test_prefix_match_does_not_hit_similar_names(rules_dir: pathlib.Path) -> Non
     assert applied == []
 
 
+
+def test_apply_rules_translates_path_spaces(rules_dir: pathlib.Path) -> None:
+    """Rules match paths recorded in any known path space (issue #68).
+
+    Rule prefixes live in the notebook's /mnt/photos space; candidates
+    recorded locally (/Volumes/photos-new) are translated before
+    matching, while unmappable /srv roots (the unverified nas-local
+    share) match nothing. The recorded exclusion keeps the original
+    path.
+    """
+    rules = exclusions.load_rules(rules_dir)
+    applied = exclusions.apply_rules(
+        rules,
+        [
+            "/Volumes/photos-new/bron-old/img.jpg",
+            "/Volumes/photos-new/2024-staging/raw.arw",
+            "/srv/dev-disk-by-label/photos/bron-old/img.jpg",
+        ],
+    )
+    assert [(exclusion.path, exclusion.rule_id) for exclusion in applied] == [
+        ("/Volumes/photos-new/bron-old/img.jpg", "excluded-dirs"),
+        ("/Volumes/photos-new/2024-staging/raw.arw", "excluded-dirs"),
+    ]
+
 @pytest.mark.parametrize(
     ("first_id", "second_id"),
     [
@@ -191,6 +223,7 @@ def test_apply_rules_first_match_wins(
     assert applied[0] == exclusions.Exclusion(
         path="/mnt/photos/bron-old/archive.zip", rule_id=first_id
     )
+
 
 
 def test_disabled_rules_reported_but_not_applied(rules_dir: pathlib.Path) -> None:
@@ -509,6 +542,56 @@ def test_malformed_taxonomy_and_mappings_error(tmp_path: pathlib.Path) -> None:
     with pytest.raises(exclusions.ExclusionConfigError, match="mappings"):
         exclusions.load_path_mappings(tmp_path / "mappings.yaml")
 
+
+
+def test_real_exclusions_cover_translated_prefixes() -> None:
+    """Every code-side excluded prefix is matched by an enabled rule.
+
+    constants.EXCLUDED_PREFIXES unions the notebook's /mnt/photos
+    excluded dirs with their display-hint translations; the declarative
+    config stays in the /mnt/photos space and relies on normalize-before
+    match (exclusions.match_candidates, issue #68), so this fails if
+    either the YAML prefixes or the translation logic regress.
+    """
+    rules = exclusions.load_rules(CONFIG_DIR / "exclusions.yaml")
+    for prefix in sorted(constants.EXCLUDED_PREFIXES):
+        applied = exclusions.apply_rules(rules, [prefix + "x.dng"])
+        assert applied, f"no enabled rule matches excluded prefix {prefix}"
+        assert applied[0].rule_id, "the deciding rule id must be recorded"
+
+
+def test_real_exclusions_dry_run_local_hint_paths() -> None:
+    """Dry run over synthetic rows recorded in non-/mnt path spaces.
+
+    Issue #68: a /Volumes/photos-new row (and its /home/chris/Pictures
+    rendering of the same new-lighroom tree) is excluded with the
+    deciding rule id even though the YAML carries only /mnt/photos
+    prefixes; genuine imports and unmappable /srv rows are not.
+    """
+    rules = exclusions.load_rules(CONFIG_DIR / "exclusions.yaml")
+    applied = exclusions.apply_rules(
+        rules,
+        [
+            "/Volumes/photos-new/bron-old/x.dng",
+            "/home/chris/Pictures/2024/2024-03-13/y.arw",
+            "/Volumes/photos-new/2020/genuine-import.dng",
+            "/srv/dev-disk-by-label/photos/bron-old/z.dng",
+        ],
+    )
+    assert [(exclusion.path, exclusion.rule_id) for exclusion in applied] == [
+        ("/Volumes/photos-new/bron-old/x.dng", "excluded-dirs"),
+        ("/home/chris/Pictures/2024/2024-03-13/y.arw", "excluded-dirs"),
+    ]
+
+
+def test_path_mappings_match_constants() -> None:
+    """config/path-mappings.yaml mirrors constants.PATH_MAPPINGS exactly.
+
+    The two must stay byte-identical (issue #68): the declarative file
+    is the provenance record of the code-embedded mappings.
+    """
+    mappings = exclusions.load_path_mappings(CONFIG_DIR / "path-mappings.yaml")
+    assert mappings.mappings == dict(constants.PATH_MAPPINGS)
 
 
 # --- Cross-file agreement: config/taxonomy.yaml <-> constants.py (issue #67) ---

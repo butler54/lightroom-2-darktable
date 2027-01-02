@@ -8,8 +8,12 @@ version: 1
 provenance:
   notebook: lightroom-darktable-donnager-development/notebook.ipynb cell 8 (update_paths, reversed)
   constants: src/lightroom_2_darktable/constants.py PATH_MAPPINGS
+  nas_local_root: >-
+    unverified — a nas-local share root was never recorded; the old
+    abbreviated placeholder key could never match a real path and was
+    removed (issue #68). Re-add the real /srv root here and in
+    constants.py PATH_MAPPINGS (kept byte-identical) once the owner
+    confirms it; until then nas-local paths surface as unmappable_path.
 mappings:
   /mnt/photos: /Volumes/photos-new
   /home/chris/Pictures: /Volumes/photos-new/new-lighroom
-  # nas-local view of the same share (fresh index gathered on the node)
-  /srv/dev-disk-b.../photos: /Volumes/photos-new

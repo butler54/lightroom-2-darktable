@@ -8,6 +8,17 @@ never code-embedded tables (spec US4). Exclusion rules are hard
 first-pass flags for classification, never scan filters (FR-001).
 Disabled rules are reported in audits but never applied
 (data-model.md ExclusionRule.enabled).
+
+Matching is path-space normalized (issue #68): rule prefixes in
+``config/exclusions.yaml`` stay in a single path space (the notebook's
+``/mnt/photos`` view), while candidate paths are translated across
+every known path space before matching (:func:`match_candidates`).
+A rule therefore excludes a file recorded under ``/mnt/photos/...``
+(donnager-era indexes), ``/Volumes/photos-new/...`` (fresh local
+indexes), or ``/home/chris/Pictures/...`` alike. Unmappable roots
+(nas-local ``/srv``, currently unverified — see
+``constants.PATH_MAPPINGS``) are returned unchanged and match nothing
+until the real root is recorded.
 """
 
 from __future__ import annotations
@@ -17,6 +28,8 @@ import pathlib
 import typing
 
 import yaml
+
+from lightroom_2_darktable import constants
 
 RULES_KEY = "rules"
 MATCHER_KEYS = frozenset({"path_prefixes", "extensions"})
@@ -171,27 +184,64 @@ def load_rules(config: pathlib.Path | str) -> list[ExclusionRule]:
     return rules
 
 
+def match_candidates(path: str) -> tuple[str, ...]:
+    """Translate a path into every known path space for rule matching.
+
+    Exclusion-rule prefixes live in one path space (the notebook's
+    ``/mnt/photos`` view), while candidate paths arrive as recorded at
+    their source node. This returns the path, its display-hint
+    translation (:func:`constants.display_hint`), and every reverse
+    translation (each local root mapped back onto the remote roots that
+    map onto it), so a prefix written in one path space matches rows
+    recorded in any other (issue #68). Unmappable roots (e.g. nas-local
+    ``/srv``) yield only the original path.
+
+    Args:
+        path: Path as seen at the source node.
+
+    Returns:
+        All renderings of the path, starting with the original.
+    """
+    candidates: list[str] = [path]
+    hint = constants.display_hint(path)
+    if hint is not None and hint != path:
+        candidates.append(hint)
+    index = 0
+    while index < len(candidates):
+        base = candidates[index]
+        index += 1
+        for remote_root, local_root in constants.PATH_MAPPINGS.items():
+            if base == local_root or base.startswith(local_root + "/"):
+                translated = remote_root + base[len(local_root) :]
+                if translated not in candidates:
+                    candidates.append(translated)
+    return tuple(candidates)
+
+
 def apply_rules(
     rules: list[ExclusionRule], paths: typing.Iterable[str]
 ) -> list[Exclusion]:
     """Apply enabled rules to paths; the first matching rule decides.
 
     Disabled rules are reported by :func:`audit_rules` but never applied
-    (data-model.md ExclusionRule.enabled).
+    (data-model.md ExclusionRule.enabled). Each path is first translated
+    into every known path space (:func:`match_candidates`), so rules
+    written in one path space match paths recorded in any other.
 
     Args:
         rules: Loaded ExclusionRule records.
         paths: Paths as seen at the source node.
 
     Returns:
-        One :class:`Exclusion` per excluded path, carrying the deciding
-        rule id, in input order.
+        One :class:`Exclusion` per excluded path (carrying the original
+        path), with the deciding rule id, in input order.
     """
     active = [rule for rule in rules if rule.enabled]
     applied: list[Exclusion] = []
     for path in paths:
+        candidates = match_candidates(path)
         for rule in active:
-            if rule.matches(path):
+            if any(rule.matches(candidate) for candidate in candidates):
                 applied.append(Exclusion(path=path, rule_id=rule.id))
                 break
     return applied
@@ -209,11 +259,18 @@ def audit_rules(
     Returns:
         One :class:`RuleAudit` per rule in rule order. Disabled rules are
         reported with their hypothetical impact but exclude nothing.
+        Each path is translated across known path spaces
+        (:func:`match_candidates`) exactly as in :func:`apply_rules`, so
+        audits report the same impact application would have.
     """
     path_list = list(paths)
     audits: list[RuleAudit] = []
     for rule in rules:
-        matches = [path for path in path_list if rule.matches(path)]
+        matches = [
+            path
+            for path in path_list
+            if any(rule.matches(candidate) for candidate in match_candidates(path))
+        ]
         audits.append(
             RuleAudit(
                 rule_id=rule.id,

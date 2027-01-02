@@ -71,14 +71,19 @@ EXCLUDED_DIRS = (
 PATH_MAPPINGS = {
     "/mnt/photos": "/Volumes/photos-new",
     "/home/chris/Pictures": "/Volumes/photos-new/new-lighroom",
-    # nas-local view of the same share (fresh index gathered on the node)
-    "/srv/dev-disk-by-uuid-b2ba6950-2f88-441c-b297-959b469c8b9c/photos": "/Volumes/photos-new",
 }
+# The nas-local view of the same share (/srv/dev-disk-<id>/photos) is
+# UNVERIFIED: the notebook only ever recorded it as an abbreviated
+# placeholder that can never match a real path, so it is deliberately
+# absent — never ship an unmatchable literal (issue #68). Nas-local
+# /srv paths therefore surface as unmappable_path until the real root
+# is confirmed and added here and in config/path-mappings.yaml
+# (the two must stay byte-identical).
 
 
 # Exclusion prefixes in every known path space: the notebook's original
 # /mnt/photos view plus their display-hint (local) translations, so both
-# old donnager-era indexes and fresh nas-local indexes match.
+# old donnager-era indexes and fresh local indexes match.
 # (Defined after display_hint below.)
 
 
@@ -129,8 +134,9 @@ def excluded_dir_match(path: str) -> bool:
 
     Matches the raw path OR its display-hint translation, because excluded
     directories are recorded in the notebook's ``/mnt/photos`` view while
-    fresh node-gathered indexes use nas-local ``/srv/...`` paths that only
-    align after translation.
+    fresh locally-gathered indexes use ``/Volumes/photos-new`` paths that
+    only align after translation. Nas-local ``/srv`` roots are unverified
+    (see PATH_MAPPINGS above) and therefore never match.
 
     Args:
         path: Path as seen at the source node.
