@@ -48,7 +48,7 @@ ______________________________________________________________________
 - [x] T008 (execution: code) Implement `src/lightroom_2_darktable/content_hash.py` per research R1–R5: stdlib-only, versioned length-framed canonical hash (`l2d-content-hash\0` + version + format + fields); JPEG marker-walk (keep DQT/DHT/DAC/DRI/DNL/SOF/SOS/EOI/scan bytes, JFIF APP0, ICC APP2, Adobe APP14; drop other APPn + COM), TIFF-family IFD extraction with raw SubIFD/strip/tile handling and opcode lists, PNG chunk canonicalization (IDAT concatenation), and `hash-error` on unsupported/damaged input; streaming for large ranges.
 - [x] T009 (execution: code) Implement `src/lightroom_2_darktable/exclusions.py`: YAML loader/validator for `config/*.yaml` producing ExclusionRule records with `id`, `source`, `matcher`, `enabled`; disabled rules are reported but not applied.
 - [x] T010 (execution: code) Implement `src/lightroom_2_darktable/content_index.py`: read a FileRecord parquet, reuse existing SHA-256 matches, hash the unmatched remainder with content_hash, write `content_hash.parquet` with `content_hash` + `content_hash_status` (data-model.md FileRecord.content_hash, FileRecord.content_hash_status).
-- [ ] T011 (execution: code) Wire the new commands into `src/lightroom_2_darktable/cli/__init__.py` (`content-hash`, `classify`, `bucket23`, `primaries`, `exclusions audit` per contracts/cli.md) with stubs raising typer.Exit(2) for unimplemented paths, and cover the help/registration in `tests/lightroom_2_darktable/cli_test.py`.
+- [x] T011 (execution: code) Wire the new commands into `src/lightroom_2_darktable/cli/__init__.py` (`content-hash`, `classify`, `bucket23`, `primaries`, `exclusions audit` per contracts/cli.md) with stubs raising typer.Exit(2) for unimplemented paths, and cover the help/registration in `tests/lightroom_2_darktable/cli_test.py`.
 
 **Checkpoint**: Identity and rule infrastructure green in CI; real-data runs can begin.
 
@@ -62,8 +62,8 @@ ______________________________________________________________________
 
 ### Implementation for User Story 1
 
-- [ ] T012 [P] [US1] (execution: code) Add `l2d content-hash` command tests to `tests/lightroom_2_darktable/cli_test.py`: reads a FileRecord parquet, writes `content_hash.parquet` + manifest into a run dir, exit 2 on missing/corrupt/wrong-shape index, exit 0 with hash-error rows present (hash errors are recorded, not fatal).
-- [ ] T013 [US1] (execution: code) Implement `l2d content-hash` in `src/lightroom_2_darktable/cli/__init__.py` delegating to `content_index.build_content_hash_index` (depends on T010, T011).
+- [x] T012 [P] [US1] (execution: code) Add `l2d content-hash` command tests to `tests/lightroom_2_darktable/cli_test.py`: reads a FileRecord parquet, writes `content_hash.parquet` + manifest into a run dir, exit 2 on missing/corrupt/wrong-shape index, exit 0 with hash-error rows present (hash errors are recorded, not fatal).
+- [x] T013 [US1] (execution: code) Implement `l2d content-hash` in `src/lightroom_2_darktable/cli/__init__.py` delegating to `content_index.build_content_hash_index` (depends on T010, T011).
 - [ ] T014 [US1] (execution: local) Run content-hash indexing on the REAL local index and on both remote indexes node-local (ship the stdlib parser via `l2d fetch-remote-index` machinery, per constitution Principle V and FR-011); repatriate results into the XDG data dir and record where each node's unmatched population was hashed.
 
 **Checkpoint**: Both sides have content hashes for the unmatched remainder; identity can now drive classification.
@@ -78,14 +78,14 @@ ______________________________________________________________________
 
 ### Tests for User Story 2 (write first, verify they fail)
 
-- [ ] T015 [P] [US2] (execution: code) Tests for bucket assignment in `tests/lightroom_2_darktable/classify_test.py`: one fixture case per bucket 1–8 (data-model.md `BucketAssignment.bucket`), bucket-4 exclusion of re-derivable exports of local originals, bucket-4 requires a candidate source path (SC-002), bucket 8 terminal for no-source-anywhere files, `BucketAssignment.rule_id`/`evidence` recorded (data-model.md BucketAssignment).
+- [x] T015 [P] [US2] (execution: code) Tests for bucket assignment in `tests/lightroom_2_darktable/classify_test.py`: one fixture case per bucket 1–8 (data-model.md `BucketAssignment.bucket`), bucket-4 exclusion of re-derivable exports of local originals, bucket-4 requires a candidate source path (SC-002), bucket 8 terminal for no-source-anywhere files, `BucketAssignment.rule_id`/`evidence` recorded (data-model.md BucketAssignment).
 - [x] T016 [P] [US2] (execution: code) Tests for the bucket-2/3 rule in `tests/lightroom_2_darktable/bucket23_test.py`: draft rule (`approved_by: null`) assigns nothing and fails closed (FR-004), approved rule applies `export_rules` then `import_rules` then `default` (data-model.md Bucket23Rule.approved_by, Bucket23Rule.version, Bucket23Rule.default), and rule changes reclassify deterministically (SC-008).
 
 ### Implementation for User Story 2
 
-- [ ] T017 [P] [US2] (execution: code) Implement `src/lightroom_2_darktable/classify.py`: known-file union (catalog refs ∪ local ∪ nas ∪ donnager, image/movie scope only), bucket assignment with the eight-bucket model, bucket 4 minimum-viable computation, bucket 5 rule citation, bucket 6 content-identity dedup, bucket 7/8 separation (spec FR-005/FR-006, SC-001/SC-002).
+- [x] T017 [P] [US2] (execution: code) Implement `src/lightroom_2_darktable/classify.py`: known-file union (catalog refs ∪ local ∪ nas ∪ donnager, image/movie scope only), bucket assignment with the eight-bucket model, bucket 4 minimum-viable computation, bucket 5 rule citation, bucket 6 content-identity dedup, bucket 7/8 separation (spec FR-005/FR-006, SC-001/SC-002).
 - [x] T018 [P] [US2] (execution: code) Implement `src/lightroom_2_darktable/bucket23.py`: load declarative rule files, approval gate, and deterministic application; a rule with `approved_by: null` blocks all bucket 2/3 assignment (FR-004).
-- [ ] T019 [US2] (execution: code) Implement `l2d classify` and `l2d bucket23 propose|approve` in `src/lightroom_2_darktable/cli/__init__.py` per contracts/cli.md, with CliRunner tests in `tests/lightroom_2_darktable/cli_test.py` (exit 2 on unapproved rule, bucket matrix written, draft file has `approved_by: null`).
+- [x] T019 [US2] (execution: code) Implement `l2d classify` and `l2d bucket23 propose|approve` in `src/lightroom_2_darktable/cli/__init__.py` per contracts/cli.md, with CliRunner tests in `tests/lightroom_2_darktable/cli_test.py` (exit 2 on unapproved rule, bucket matrix written, draft file has `approved_by: null`).
 - [x] T020 [US2] (execution: code) Create the production rule files `config/taxonomy.yaml`, `config/path-mappings.yaml`, and `config/exclusions.yaml` from research R9 and the notebook values (extension classes incl. mp4 + psd, in/out scope, excluded directories, display-hint mappings, LRDATA_SUFFIXES) with provenance fields; extend `tests/lightroom_2_darktable/exclusions_test.py` to load the real `config/` files and assert their schema and provenance.
 - [ ] T021 [US2] (execution: local) Derive the bucket-2/3 proposal from the live tree (`l2d bucket23 propose`), including the research R8 adjudication list (Luminar_library 57 CR2s, CHRIS BUTLER film scans, Dec-scans/zips-sept/sept-upload, byte-identical copies, mohonk HEIC/storm-king DNG, scans-downloads ZIPs, mp4 taxonomy), iterate with the owner, and commit the approved `config/bucket23.yaml` with `approved_by` and `version` set.
 - [ ] T022 [US2] (execution: local) Run `l2d classify` on the real data (local + nas + donnager indexes, approved rules) and write the bucket matrix + directory reports under `reports/`; triage bucket 7 residuals with the owner until zero or explicitly deferred (SC-001, SC-002).
@@ -106,7 +106,7 @@ ______________________________________________________________________
 
 ### Implementation for User Story 3
 
-- [ ] T024 [US3] (execution: code) Implement `src/lightroom_2_darktable/primaries.py` (group candidates from remote indexes + catalog missing entries; state machine; copy accepted candidate to the exact catalog path, never move) and the `l2d primaries --confirm/--reject/--unresolved` command in `src/lightroom_2_darktable/cli/__init__.py`, with CliRunner tests in `tests/lightroom_2_darktable/cli_test.py` (no copy before confirmation, bucket 8 on unresolved).
+- [x] T024 [US3] (execution: code) Implement `src/lightroom_2_darktable/primaries.py` (group candidates from remote indexes + catalog missing entries; state machine; copy accepted candidate to the exact catalog path, never move) and the `l2d primaries --confirm/--reject/--unresolved` command in `src/lightroom_2_darktable/cli/__init__.py`, with CliRunner tests in `tests/lightroom_2_darktable/cli_test.py` (no copy before confirmation, bucket 8 on unresolved).
 - [ ] T025 [US3] (execution: local) Run `l2d primaries` on the real 40-entry missing set (36 CR2 + 3 TIF + 1 JPG), perform the owner's group-by-group visual confirmation against remote candidates, stage accepted copies to the exact catalog path, record unresolved groups as bucket 8, and write `reports/missing-primaries.md` (SC-010).
 
 **Checkpoint**: Every catalog-missing primary is resolved (copied) or explicitly adjudicated to bucket 8.
@@ -126,7 +126,7 @@ ______________________________________________________________________
 ### Implementation for User Story 4
 
 - [x] T027a [US4] (execution: code) Exclusion audit in `src/lightroom_2_darktable/reporting.py` + tests in `tests/lightroom_2_darktable/reporting_test.py` (PR #81): per-rule counts, samples, disabled-rule listing, and provenance; output `reports/exclusions-audit.md`.
-- [ ] T027b [US4] (execution: code) `l2d exclusions audit` command in `src/lightroom_2_darktable/cli/__init__.py` — deferred to #82 (CLI wiring); surfaces the T027a audit as a command per contracts/cli.md.
+- [x] T027b [US4] (execution: code) `l2d exclusions audit` command in `src/lightroom_2_darktable/cli/__init__.py` — deferred to #82 (CLI wiring); surfaces the T027a audit as a command per contracts/cli.md.
 - [ ] T028 [US4] (execution: local) Run the exclusion audit on the real local index, review each rule's effect with the owner (keep/retire), update `config/*.yaml` accordingly, and commit the resulting `reports/exclusions-audit.md` + config changes (FR-008, SC-005).
 
 **Checkpoint**: Every bucket-5 assignment cites an enabled rule id; the audit is committed.
@@ -138,7 +138,7 @@ ______________________________________________________________________
 **Purpose**: Compose the full report pack and validate end-to-end.
 
 - [x] T029 [P] (execution: code) Extend `src/lightroom_2_darktable/reporting.py` with the combined bucket-matrix + per-directory report and the missing-primaries status page, writing `reports/bucket-matrix.md` and `reports/missing-primaries.md`; cover in `tests/lightroom_2_darktable/reporting_test.py`.
-- [ ] T030 [P] (execution: code) Update `README.md` with the new commands (`content-hash`, `classify`, `bucket23`, `primaries`, `exclusions`) and the bucket model; verify `contracts/cli.md` matches the implemented flags. Blocked by #82: `l2d exclusions audit` (T027b) has not shipped — document only commands that are actually registered in the CLI.
+- [x] T030 [P] (execution: code) Update `README.md` with the new commands (`content-hash`, `classify`, `bucket23`, `primaries`, `exclusions`) and the bucket model; verify `contracts/cli.md` matches the implemented flags.
 - [ ] T031 (execution: local) Run the full `specs/002-consolidate-known-good-state/quickstart.md` validation on real data
 - [ ] T032 (execution: local) Produce the system-setup analysis requested as part of the final outcome: inventory the actual environment (volumes, catalogs, mount roots, index locations, node Python versions, network reachability) into `reports/system-setup.md`, and reference it from `reports/index.md` so the bucket reports are readable in the context of the machines that produced them: tests, approval gate, classification, missing-primaries loop, and final report pack; verify SC-001..SC-010 and that no source file changed (SC-007), then commit the final `reports/` output.
 
