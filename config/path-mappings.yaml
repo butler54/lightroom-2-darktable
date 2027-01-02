@@ -1,0 +1,15 @@
+# Declarative display-hint path mappings
+# (data-model.md FileRecord.display_hint_path).
+#
+# Hints only — NEVER matching keys (feature 001 FR-004). Remote roots
+# map onto their local /Volumes/photos-new equivalents so reports render
+# plausible local paths.
+version: 1
+provenance:
+  notebook: lightroom-darktable-donnager-development/notebook.ipynb cell 8 (update_paths, reversed)
+  constants: src/lightroom_2_darktable/constants.py PATH_MAPPINGS
+mappings:
+  /mnt/photos: /Volumes/photos-new
+  /home/chris/Pictures: /Volumes/photos-new/new-lighroom
+  # nas-local view of the same share (fresh index gathered on the node)
+  /srv/dev-disk-b.../photos: /Volumes/photos-new
