@@ -93,6 +93,7 @@ companion image): `path`, `issue`, `extension_class`.
 | `display_hint_path`             | string \| null                                           |                                                                       |
 | `extension` / `extension_class` | string / enum                                            |                                                                       |
 | `status`                        | enum `replicated` \| `missing-locally` \| `not-relevant` | hash-only: `replicated` iff sha256 found in local index               |
+| `unhashed_source`               | bool                                                     | sha missing: file unreadable at the source node (T047)                |
 | `matched_local_paths`           | list[string]                                             | actual local location(s) of the match                                 |
 | `hint_path_matched`             | bool \| null                                             | whether any match sits at the display hint path                       |
 | `excluded_dir_match`            | bool                                                     | discard input 1                                                       |
@@ -102,7 +103,9 @@ companion image): `path`, `issue`, `extension_class`.
 
 Validation (SC-003/SC-004): every nas entry has exactly one status;
 `replicated + missing-locally` = count of relevant nas entries; summary
-additionally reports "missing-locally but expected-discarded".
+additionally reports "missing-locally but expected-discarded", the
+unmappable-path count, and the unreadable-at-source (`unhashed-source`)
+count.
 
 ### PathMapping (constants, not persisted)
 

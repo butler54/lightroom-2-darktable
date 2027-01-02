@@ -3,10 +3,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the XDG output writer (tasks.md T005)."""
 
+import datetime
 import json
 import pathlib
 
 import pandas as pd
+import pytest
 
 from lightroom_2_darktable import catalog, outputs, qualify, scanner
 from lightroom_2_darktable.__about__ import __version__
@@ -102,12 +104,94 @@ def test_find_latest_table_skips_runs_without_table(tmp_path: pathlib.Path) -> N
     assert found.parent == with_table
 
 
-def test_new_run_dir_same_second_unique(tmp_path: pathlib.Path) -> None:
-    """T048: back-to-back calls never collapse into one run directory."""
-    first = outputs.new_run_dir(tmp_path)
-    second = outputs.new_run_dir(tmp_path)
-    assert first != second
+def test_new_run_dir_same_timestamp_unique(tmp_path: pathlib.Path) -> None:
+    """T048: same-timestamp calls never collapse into one run directory."""
+    frozen = datetime.datetime(2026, 12, 29, 4, 30, 15, 123456, tzinfo=datetime.UTC)
+    first = outputs.new_run_dir(tmp_path, now=frozen)
+    second = outputs.new_run_dir(tmp_path, now=frozen)
+    stamp = frozen.strftime("%Y%m%dT%H%M%S%fZ")
+    assert first.name == stamp
+    assert second.name == f"{stamp}-1"
     assert first.exists()
     assert second.exists()
-    # lexicographic ordering for find_latest_table still holds
-    assert str(second) > str(first)
+
+
+def test_new_run_dir_retries_after_competing_creator(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T048: a competing creator's FileExistsError advances the suffix."""
+    frozen = datetime.datetime(2026, 12, 29, 4, 30, 15, 123456, tzinfo=datetime.UTC)
+    stamp = frozen.strftime("%Y%m%dT%H%M%S%fZ")
+    target = tmp_path / "runs" / stamp
+    real_mkdir = pathlib.Path.mkdir
+    competed = False
+
+    def competing_mkdir(self: pathlib.Path, *args, **kwargs) -> None:
+        nonlocal competed
+        if self == target and not competed:
+            competed = True
+            real_mkdir(self, *args, **kwargs)
+            raise FileExistsError(self)
+        real_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "mkdir", competing_mkdir)
+    run = outputs.new_run_dir(tmp_path, now=frozen)
+    assert run.name == f"{stamp}-1"
+    assert run.is_dir()
+    assert target.is_dir()
+
+
+def test_new_run_dir_collision_beyond_nine(tmp_path: pathlib.Path) -> None:
+    """T048: >9 same-timestamp collisions still yield fresh, ordered dirs."""
+    frozen = datetime.datetime(2026, 12, 29, 4, 30, 15, tzinfo=datetime.UTC)
+    run_dirs = [outputs.new_run_dir(tmp_path, now=frozen) for _ in range(12)]
+    names = [run.name for run in run_dirs]
+    assert len(set(names)) == 12
+    assert names[-1] == f"{frozen.strftime('%Y%m%dT%H%M%S%fZ')}-11"
+    # Put tables in -9, -10, and -11 so lexicographic ordering would
+    # incorrectly select -9 instead of the numerically newest -11.
+    frame = pd.DataFrame({"path": [], "sha256": []})
+    for index in (9, 10, 11):
+        outputs.write_table(frame, "file_index", run_dirs[index])
+    found = outputs.find_latest_table("file_index", tmp_path)
+    assert found is not None
+    assert found.parent == run_dirs[11]
+
+
+def test_find_latest_table_mixed_legacy_and_new_names(tmp_path: pathlib.Path) -> None:
+    """T048/T044: legacy `...SSZ` and microsecond names order by time."""
+    frame = pd.DataFrame({"path": [], "sha256": []})
+    legacy = _make_run(tmp_path, "20260101T000000Z")
+    outputs.write_table(frame, "file_index", legacy)
+    new = _make_run(tmp_path, "20260101T000000123456Z")
+    outputs.write_table(frame, "file_index", new)
+    found = outputs.find_latest_table("file_index", tmp_path)
+    assert found is not None
+    assert found.parent == new
+
+
+def test_find_latest_table_zero_microsecond_beats_legacy(
+    tmp_path: pathlib.Path,
+) -> None:
+    """T048: an explicit zero-fraction microsecond name outranks legacy."""
+    frame = pd.DataFrame({"path": [], "sha256": []})
+    legacy = _make_run(tmp_path, "20260101T000000Z")
+    outputs.write_table(frame, "file_index", legacy)
+    new = _make_run(tmp_path, "20260101T000000000000Z")
+    outputs.write_table(frame, "file_index", new)
+    found = outputs.find_latest_table("file_index", tmp_path)
+    assert found is not None
+    assert found.parent == new
+
+
+def test_find_latest_table_ignores_invalid_timestamps(tmp_path: pathlib.Path) -> None:
+    """T048: timestamp-shaped invalid names do not abort run lookup."""
+    frame = pd.DataFrame({"path": [], "sha256": []})
+    for name in ("20261301T000000Z", "20260230T000000Z"):
+        invalid = _make_run(tmp_path, name)
+        outputs.write_table(frame, "file_index", invalid)
+    valid = _make_run(tmp_path, "20260101T000000123456Z")
+    outputs.write_table(frame, "file_index", valid)
+    found = outputs.find_latest_table("file_index", tmp_path)
+    assert found is not None
+    assert found.parent == valid
