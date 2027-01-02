@@ -58,10 +58,11 @@ l2d bucket23 propose --root /Volumes/photos-new \
   --write config/bucket23.yaml
 ```
 
-Expected: a draft rule file with `approved_by: null` and a distribution
-report of what each matcher covers (the ~398 candidate exports and ~82
-candidate imports found in research). The owner reviews the draft,
-edits it, then:
+Expected: a draft rule file with `approved_by: null`, empty
+`export_rules`/`import_rules`, and a per-top-level-directory
+distribution report (content-file counts per top-level directory,
+with Lightroom `*.lrdata`/`*.lrcat-data` stores pruned). The owner
+hand-authors the export/import rules from the report, then:
 
 ```shell
 l2d bucket23 approve --file config/bucket23.yaml
