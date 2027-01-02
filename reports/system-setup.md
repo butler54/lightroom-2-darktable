@@ -5,11 +5,11 @@ in, for readers of the bucket reports.
 
 ## Machines and roles
 
-| Machine | Access | Role | Python |
-|---------|--------|------|--------|
-| Mac (this host) | local | Reference set, Lightroom host, analysis runner | 3.12 (hatch, pinned); 3.13–3.15 also present |
-| `nas.story-beta.ts.net` | `ssh root@` | NAS photos share — source only, never written to | 3.13.5 |
-| `donnager-linux.story-beta.ts.net` | `ssh chris@` | Linux working copy / compute node | 3.15.2 |
+| Machine                            | Access       | Role                                             | Python                                       |
+| ---------------------------------- | ------------ | ------------------------------------------------ | -------------------------------------------- |
+| Mac (this host)                    | local        | Reference set, Lightroom host, analysis runner   | 3.12 (hatch, pinned); 3.13–3.15 also present |
+| `nas.story-beta.ts.net`            | `ssh root@`  | NAS photos share — source only, never written to | 3.13.5                                       |
+| `donnager-linux.story-beta.ts.net` | `ssh chris@` | Linux working copy / compute node                | 3.15.2                                       |
 
 Node-local work ships a stdlib-only indexer over SSH and repatriates only
 the CSV result (constitution Principle V); no remote filesystem is
