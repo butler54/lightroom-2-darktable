@@ -76,18 +76,23 @@ source exists anywhere; it is reported but is not a copy source.
 
 ### CandidateGroup (missing-primaries; parquet: `primary_candidates.parquet`)
 
-| Field                 | Type                                                         | Notes                                |
-| --------------------- | ------------------------------------------------------------ | ------------------------------------ |
-| `catalog_full_path`   | string                                                       | the path Lightroom expects           |
-| `catalog_id_local`    | int                                                          |                                      |
-| `candidates`          | list[Candidate]                                              | remote path, source, heuristic score |
-| `representative_path` | string \| null                                               | shown in visual review               |
-| `state`               | enum `proposed` \| `confirmed` \| `rejected` \| `unresolved` | owner decision                       |
-| `staged_path`         | string \| null                                               | set only after confirmation          |
+| Field                 | Type                                                         | Notes                                              |
+| --------------------- | ------------------------------------------------------------ | -------------------------------------------------- |
+| `catalog_full_path`   | string                                                       | the path Lightroom expects                         |
+| `catalog_id_local`    | int                                                          |                                                    |
+| `candidates`          | list[Candidate]                                              | remote path, source, heuristic score; best 50 kept |
+| `candidate_count`     | int \| null                                                  | total matches before the 50-candidate cap          |
+| `representative_path` | string \| null                                               | shown in visual review                             |
+| `state`               | enum `proposed` \| `confirmed` \| `rejected` \| `unresolved` | owner decision                                     |
+| `staged_path`         | string \| null                                               | set only after confirmation                        |
 
-Candidate heuristics (name, directory, EXIF capture date) produce the
-group; only a confirmed group is copied to the exact catalog path
-(FR-009/FR-010).
+Candidate heuristics produce the group: exact name (weight 3),
+normalized stem (2, edit/copy suffixes stripped; fires only without an
+exact-name match), leaf directory (2), and EXIF capture date (1).
+Candidates are image/raw/movie rows only (FR-015: XMP and non-image
+rows are never candidates) and are ordered by score, then strongest
+heuristic (name, stem, directory, date), then path; only a confirmed
+group is copied to the exact catalog path (FR-009/FR-010).
 
 ### QualificationReport (markdown under `reports/`)
 

@@ -3,8 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the missing-primaries candidate module (tasks.md T023/T024).
 
-Covers candidate grouping by filename, directory, and EXIF capture date
-(FR-009), representative selection, the ``CandidateGroup`` state machine
+Covers candidate grouping by filename, normalized stem, directory, and
+EXIF capture date (FR-009), the image/raw/movie candidate scope
+(FR-015: XMP and non-image rows are never candidates), the 50-entry
+stored-candidate cap with its explicit ``candidate_count`` (issue #95),
+representative selection, the ``CandidateGroup`` state machine
 ``proposed -> confirmed | rejected | unresolved`` (data-model.md), and
 staging semantics (FR-010): a copy to the exact catalog path only after
 explicit confirmation, never a move, with rejected/unresolved groups
@@ -48,8 +51,8 @@ def remote_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
 
     Args:
         rows: One dict per remote file with keys ``path``, ``file_name``,
-            ``directory`` and optionally ``source`` (default ``nas``)
-            and ``capture_time``.
+            ``directory`` and optionally ``source`` (default ``nas``),
+            ``capture_time`` and ``extension_class``.
 
     Returns:
         The remote-candidates dataframe.
@@ -61,6 +64,7 @@ def remote_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
         "directory": [row["directory"] for row in rows],
     })
     frame["capture_time"] = [row.get("capture_time") for row in rows]
+    frame["extension_class"] = [row.get("extension_class") for row in rows]
     return frame
 
 
@@ -176,6 +180,184 @@ def test_group_candidates_by_filename() -> None:
     assert candidate.heuristics == ("name",)
     assert candidate.score == primaries.HEURISTIC_WEIGHTS["name"]
     assert group.representative_path == candidate.path
+    assert group.candidate_count == 1
+
+
+def test_group_candidates_ignores_out_of_scope_rows() -> None:
+    """FR-015: XMP and non-image remote rows are never candidates."""
+    group = candidate_of(
+        {
+            "catalog_full_path": "/catalog/2018/IMG_4878.CR2",
+            "catalog_id_local": 12,
+            "file_name": "IMG_4878.CR2",
+            "directory": "/catalog/2018/",
+        },
+        [
+            # extension_class present: metadata and archive rows scoped out.
+            {
+                "path": "/mnt/photos/2018-06-10/IMG_4878.xmp",
+                "file_name": "IMG_4878.xmp",
+                "directory": "/mnt/photos/2018-06-10",
+                "extension_class": "metadata",
+            },
+            {
+                "path": "/mnt/photos/2018-06-10/IMG_4878.zip",
+                "file_name": "IMG_4878.zip",
+                "directory": "/mnt/photos/2018-06-10",
+                "extension_class": "archive",
+            },
+            # no extension_class: the suffix taxonomy classifies the row.
+            {
+                "path": "/mnt/photos/2018-06-10/IMG_4878.txt",
+                "file_name": "IMG_4878.txt",
+                "directory": "/mnt/photos/2018-06-10",
+            },
+            {
+                "path": "/mnt/photos/2018-06-10/IMG_4878.tif",
+                "file_name": "IMG_4878.tif",
+                "directory": "/mnt/photos/2018-06-10",
+            },
+        ],
+    )
+    assert [candidate.path for candidate in group.candidates] == [
+        "/mnt/photos/2018-06-10/IMG_4878.tif"
+    ]
+    assert group.candidates[0].heuristics == ("stem",)
+    assert group.representative_path == "/mnt/photos/2018-06-10/IMG_4878.tif"
+
+
+def test_group_candidates_stem_match_across_directories() -> None:
+    """Issue #95: a missing raw surfaces a same-stem remote in another directory."""
+    group = candidate_of(
+        {
+            "catalog_full_path": "/catalog/2018/IMG_4878.CR2",
+            "catalog_id_local": 12,
+            "file_name": "IMG_4878.CR2",
+            "directory": "/catalog/2018/",
+        },
+        [
+            {
+                "path": "/mnt/photos/2018/2018-06-10/IMG_4878.tif",
+                "file_name": "IMG_4878.tif",
+                "directory": "/mnt/photos/2018/2018-06-10",
+            },
+            {
+                "path": "/mnt/nas/elsewhere/IMG_4878.jpg",
+                "file_name": "IMG_4878.jpg",
+                "directory": "/mnt/nas/elsewhere",
+            },
+        ],
+    )
+    assert sorted(candidate.path for candidate in group.candidates) == [
+        "/mnt/nas/elsewhere/IMG_4878.jpg",
+        "/mnt/photos/2018/2018-06-10/IMG_4878.tif",
+    ]
+    for candidate in group.candidates:
+        assert candidate.heuristics == ("stem",)
+        assert candidate.score == primaries.HEURISTIC_WEIGHTS["stem"]
+    assert group.representative_path == "/mnt/nas/elsewhere/IMG_4878.jpg"
+
+
+def test_group_candidates_ranks_exact_name_above_stem() -> None:
+    """Issue #95: exact-name candidates outrank same-stem edit-chain variants."""
+    group = candidate_of(
+        {
+            "catalog_full_path": "/catalog/2018/IMG_4871-Edit.tif",
+            "catalog_id_local": 12,
+            "file_name": "IMG_4871-Edit.tif",
+            "directory": "/catalog/2018/",
+        },
+        [
+            {
+                "path": "/mnt/photos/2018-06-10/IMG_4871-Edit.tif",
+                "file_name": "IMG_4871-Edit.tif",
+                "directory": "/mnt/photos/2018-06-10",
+            },
+            {
+                "path": "/mnt/photos/2018-06-10/IMG_4871.CR2",
+                "file_name": "IMG_4871.CR2",
+                "directory": "/mnt/photos/2018-06-10",
+            },
+            {
+                "path": "/mnt/photos/2018-06-10/IMG_4871-Edit-2.tif",
+                "file_name": "IMG_4871-Edit-2.tif",
+                "directory": "/mnt/photos/2018-06-10",
+            },
+            {
+                "path": "/mnt/photos/2018-06-10/IMG_4871-Edit-Edit-Edit.tif",
+                "file_name": "IMG_4871-Edit-Edit-Edit.tif",
+                "directory": "/mnt/photos/2018-06-10",
+            },
+            {
+                "path": "/mnt/photos/2018-06-10/IMG_4871-EDIT-2.tif",
+                "file_name": "IMG_4871-EDIT-2.tif",
+                "directory": "/mnt/photos/2018-06-10",
+            },
+            # FR-015: the XMP sidecar of the same edit chain is never a candidate.
+            {
+                "path": "/mnt/photos/2018-06-10/IMG_4871-Edit.xmp",
+                "file_name": "IMG_4871-Edit.xmp",
+                "directory": "/mnt/photos/2018-06-10",
+                "extension_class": "metadata",
+            },
+        ],
+    )
+    # The exact-name candidate ranks first; every other in-scope member
+    # of the edit chain is a stem-only match; the XMP never appears.
+    assert group.candidates[0].path == "/mnt/photos/2018-06-10/IMG_4871-Edit.tif"
+    assert group.candidates[0].heuristics == ("name",)
+    assert group.candidates[0].score == primaries.HEURISTIC_WEIGHTS["name"]
+    assert sorted(candidate.path for candidate in group.candidates[1:]) == [
+        "/mnt/photos/2018-06-10/IMG_4871-EDIT-2.tif",
+        "/mnt/photos/2018-06-10/IMG_4871-Edit-2.tif",
+        "/mnt/photos/2018-06-10/IMG_4871-Edit-Edit-Edit.tif",
+        "/mnt/photos/2018-06-10/IMG_4871.CR2",
+    ]
+    for candidate in group.candidates[1:]:
+        assert candidate.heuristics == ("stem",)
+        assert candidate.score == primaries.HEURISTIC_WEIGHTS["stem"]
+    assert group.representative_path == "/mnt/photos/2018-06-10/IMG_4871-Edit.tif"
+
+
+def test_group_candidates_caps_stored_candidates() -> None:
+    """Issue #95: 399 same-directory rows cannot crowd out the exact-name match."""
+    remotes: list[dict[str, Any]] = [
+        {
+            "source": "nas",
+            "path": f"/mnt/photos/2020/filler_{index:03d}.jpg",
+            "file_name": f"filler_{index:03d}.jpg",
+            "directory": "/mnt/photos/2020",
+        }
+        for index in range(399)
+    ]
+    remotes.append({
+        "source": "nas",
+        "path": "/mnt/nas/elsewhere/IMG_0001.CR2",
+        "file_name": "IMG_0001.CR2",
+        "directory": "/mnt/nas/elsewhere",
+    })
+    group = candidate_of(
+        {
+            "catalog_full_path": "/catalog/2020/IMG_0001.CR2",
+            "catalog_id_local": 12,
+            "file_name": "IMG_0001.CR2",
+            "directory": "/catalog/2020/",
+        },
+        remotes,
+    )
+    # The stored list is capped to the best 50 by (score, path); the
+    # full match total stays explicit in candidate_count.
+    assert len(group.candidates) == primaries.MAX_CANDIDATES
+    assert group.candidate_count == 400
+    assert group.candidates[0].path == "/mnt/nas/elsewhere/IMG_0001.CR2"
+    assert group.candidates[0].heuristics == ("name",)
+    assert group.representative_path == "/mnt/nas/elsewhere/IMG_0001.CR2"
+    for candidate in group.candidates[1:]:
+        assert candidate.heuristics == ("directory",)
+    # The cap keeps the best-scoring rows: the exact-name candidate and
+    # the first 49 fillers by path order.
+    assert group.candidates[1].path == "/mnt/photos/2020/filler_000.jpg"
+    assert group.candidates[-1].path == "/mnt/photos/2020/filler_048.jpg"
 
 
 def test_group_candidates_by_directory() -> None:

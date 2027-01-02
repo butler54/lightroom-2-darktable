@@ -4,11 +4,16 @@
 """Missing-primaries candidate grouping and staging (FR-009/FR-010).
 
 Groups remote candidates for catalog-missing Lightroom primaries by
-filename, directory, and EXIF capture date (spec 002 User Story 3),
-drives the owner-decision state machine
+filename, normalized stem, directory, and EXIF capture date (spec 002
+User Story 3), drives the owner-decision state machine
 ``proposed -> confirmed | rejected | unresolved`` (data-model.md
 CandidateGroup.state), and copies an accepted candidate to the exact
 catalog path — a copy, never a move (FR-010, constitution Principle IV).
+
+Only image/raw/movie remote rows are ever candidates (FR-015, owner
+scope directive): XMP sidecars and other non-image rows are scoped out
+before matching, using the row's ``extension_class`` cell when present
+and the taxonomy classification of the path suffix otherwise.
 
 Module only: the ``l2d primaries`` CLI command (contracts/cli.md) is
 wired by a later integration issue and stays a thin adapter over this
@@ -25,18 +30,36 @@ from __future__ import annotations
 import dataclasses
 import enum
 import pathlib
+import re
 import shutil
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
+from lightroom_2_darktable import classify, constants
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-# Heuristic weights: filename is the strongest signal, then directory,
-# then EXIF capture date (data-model.md CandidateGroup "heuristic
-# score"; spec US3 same-name candidates are the 36-of-40 baseline).
-HEURISTIC_WEIGHTS: dict[str, int] = {"name": 3, "directory": 2, "exif_date": 1}
+# Heuristic weights (data-model.md CandidateGroup "heuristic score"):
+# exact filename is the strongest signal, then the normalized stem and
+# the leaf directory, then the EXIF capture date. The stem heuristic
+# fires only when the exact filename does not match, so an exact-name
+# candidate always outscores a stem-only one at equal directory/date
+# signals (spec US3 same-name candidates are the 36-of-40 baseline;
+# issue #95 covers the edit-suffix remainder).
+HEURISTIC_WEIGHTS: dict[str, int] = {
+    "name": 3,
+    "stem": 2,
+    "directory": 2,
+    "exif_date": 1,
+}
+
+# Per-group stored-candidate cap (issue #95): a directory can yield
+# hundreds of same-directory rows for one missing file, and unrelated
+# rows must not crowd out name/stem matches. The full match total
+# stays explicit in ``CandidateGroup.candidate_count``.
+MAX_CANDIDATES = 50
 
 # Required columns of the missing-entries frame (find_missing_entries
 # output shape).
@@ -58,8 +81,16 @@ CATALOG_IMAGE_COLUMNS = (
 )
 
 # Heuristic evaluation order (strongest first), used for the stable
-# ``Candidate.heuristics`` tuple.
-_HEURISTIC_ORDER = ("name", "directory", "exif_date")
+# ``Candidate.heuristics`` tuple and the score-tie ordering of
+# candidates: exact filename, then stem, then directory, then EXIF
+# capture date, then stable path order (issue #95).
+_HEURISTIC_ORDER = ("name", "stem", "directory", "exif_date")
+
+# Edit/copy suffixes stripped from a filename stem for matching
+# (issue #95): trailing ``-Edit``, ``-Edit-2``, ``-2`` and repeats like
+# ``-Edit-Edit-Edit``, all case-insensitive.
+_EDIT_SUFFIX = re.compile(r"-edit(?:-\d+)?$", re.IGNORECASE)
+_COPY_SUFFIX = re.compile(r"-\d+$")
 
 
 class GroupState(enum.Enum):
@@ -111,10 +142,17 @@ class CandidateGroup:
     Attributes:
         catalog_full_path: The path Lightroom expects (exact copy target).
         catalog_id_local: The catalog's ``Adobe_images.id_local``.
-        candidates: Matched remote candidates, best score first.
-        representative_path: Shown in visual review; best candidate.
+        candidates: Matched remote candidates, best score first, capped
+            to :data:`MAX_CANDIDATES` per group.
+        representative_path: Shown in visual review; the best candidate
+            (highest score, strongest heuristic on ties, then stable
+            path order).
         state: The owner-decision state.
         staged_path: Set only after a confirmed candidate is staged.
+        candidate_count: Total matched candidates before the
+            :data:`MAX_CANDIDATES` cap; ``None`` means the group was
+            built without truncation (then equal to ``len(candidates)``)
+            — e.g. groups rebuilt from an older state parquet.
     """
 
     catalog_full_path: str
@@ -123,6 +161,7 @@ class CandidateGroup:
     representative_path: str | None
     state: GroupState = GroupState.PROPOSED
     staged_path: str | None = None
+    candidate_count: int | None = None
 
 
 def _require_columns(frame: pd.DataFrame, columns: tuple[str, ...], label: str) -> None:
@@ -204,6 +243,54 @@ def find_missing_entries(images: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
+def _normalized_stem(file_name: str) -> str:
+    """Normalize a filename for stem matching (issue #95).
+
+    Strips the extension, then repeatedly strips trailing edit/copy
+    suffixes (``-Edit``, ``-Edit-2``, ``-2``, case-insensitive) so
+    edit-chain variants share one stem: ``IMG_4871-Edit-Edit-Edit.tif``,
+    ``IMG_4871-Edit-2.tif``, and ``IMG_4871.CR2`` all normalize to
+    ``IMG_4871``. Comparison is case-insensitive (photo libraries live
+    on case-insensitive filesystems).
+
+    Args:
+        file_name: A file name (or path) with its extension.
+
+    Returns:
+        The normalized stem, case-folded for comparison.
+    """
+    stem = pathlib.PurePosixPath(file_name).stem
+    while True:
+        stripped = _EDIT_SUFFIX.sub("", stem, count=1)
+        if stripped == stem:
+            stripped = _COPY_SUFFIX.sub("", stem, count=1)
+        if stripped == stem:
+            return stem.casefold()
+        stem = stripped
+
+
+def _in_scope(record: dict[Any, Any]) -> bool:
+    """Check a remote row against the image/raw/movie candidate scope.
+
+    Uses the row's ``extension_class`` cell when present (FileRecord
+    indexes carry it), else the taxonomy classification of the path
+    suffix. XMP sidecars and other non-image rows are never candidates
+    (FR-015, owner scope directive 2027-01-02).
+
+    Args:
+        record: A remote candidate frame row.
+
+    Returns:
+        True when the row is an image, raw, or movie file.
+    """
+    extension_class = record.get("extension_class")
+    if isinstance(extension_class, str) and extension_class:
+        return extension_class.lower() in classify.IN_SCOPE_CLASSES
+    name = str(record.get("file_name") or record.get("path") or "")
+    extension = pathlib.PurePosixPath(name).suffix.lstrip(".").lower()
+    return constants.classify_extension(extension) in classify.IN_SCOPE_CLASSES
+
+
 def _match(
     entry: dict[Any, Any], record: dict[Any, Any]
 ) -> tuple[int, tuple[str, ...]]:
@@ -220,15 +307,43 @@ def _match(
     record_date = _capture_date(record.get("capture_time"))
     entry_leaf = _leaf_name(str(entry.get("directory") or ""))
     record_leaf = _leaf_name(str(record.get("directory") or ""))
+    entry_name = str(entry.get("file_name") or "")
+    record_name = str(record.get("file_name") or "")
+    name_matched = bool(entry_name) and entry_name == record_name
+    entry_stem = _normalized_stem(entry_name)
+    record_stem = _normalized_stem(record_name)
     matched = {
-        "name": bool(entry.get("file_name"))
-        and entry.get("file_name") == record.get("file_name"),
+        "name": name_matched,
+        # The stem heuristic only fires without an exact-name match, so
+        # exact-name candidates always keep their weight-3 score alone.
+        "stem": not name_matched and bool(entry_stem) and entry_stem == record_stem,
         "directory": bool(entry_leaf) and entry_leaf == record_leaf,
         "exif_date": entry_date is not None and entry_date == record_date,
     }
     heuristics = tuple(name for name in _HEURISTIC_ORDER if matched[name])
     score = sum(HEURISTIC_WEIGHTS[name] for name in heuristics)
     return score, heuristics
+
+
+def _candidate_order(candidate: Candidate) -> tuple[int, tuple[int, ...], str]:
+    """Order candidates deterministically (issue #95).
+
+    Best score first; on ties the stronger heuristic wins (exact
+    filename, then stem, then directory, then EXIF date), then stable
+    path order. A representative is therefore never an arbitrary
+    same-directory file when a name/stem candidate exists.
+
+    Args:
+        candidate: The candidate to sort.
+
+    Returns:
+        The sort key.
+    """
+    return (
+        -candidate.score,
+        tuple(_HEURISTIC_ORDER.index(name) for name in candidate.heuristics),
+        candidate.path,
+    )
 
 
 def group_candidates(
@@ -238,32 +353,40 @@ def group_candidates(
     """Group remote candidates for catalog-missing primaries (FR-009).
 
     Each missing entry is matched against the union of the remote
-    indexes by filename (exact), leaf directory name, and EXIF capture
-    date (calendar-day granularity); rows matching at least one
-    heuristic become :class:`Candidate` entries scored by
-    ``HEURISTIC_WEIGHTS``. Every group starts ``proposed`` — including
-    groups with no candidates, whose resolution is the owner's
-    bucket-8 ``unresolved`` decision (SC-006).
+    indexes by exact filename, normalized stem (edit/copy suffixes
+    stripped), leaf directory name, and EXIF capture date (calendar-day
+    granularity). Rows outside the image/raw/movie scope (XMP
+    sidecars, non-image files) are never candidates (FR-015); rows
+    matching at least one heuristic become :class:`Candidate` entries
+    scored by ``HEURISTIC_WEIGHTS``, best score first with stronger
+    heuristics breaking score ties and path order breaking the rest,
+    capped to :data:`MAX_CANDIDATES` stored candidates with the full
+    total in ``candidate_count``. Every group starts ``proposed`` —
+    including groups with no candidates, whose resolution is the
+    owner's bucket-8 ``unresolved`` decision (SC-006).
 
     Args:
         missing: MISSING_ENTRY_COLUMNS frame (``find_missing_entries``
             output shape); an optional ``capture_time`` column enables
             the EXIF-date heuristic.
         remote_indexes: FileRecord-subset frames
-            (REMOTE_CANDIDATE_COLUMNS) with an optional
-            ``capture_time`` column.
+            (REMOTE_CANDIDATE_COLUMNS) with optional ``capture_time``
+            and ``extension_class`` columns.
 
     Returns:
         One :class:`CandidateGroup` per missing entry, candidates
-        sorted best score first, ``representative_path`` set to the
-        best candidate (None when there is none).
+        sorted best score first (capped to :data:`MAX_CANDIDATES`),
+        ``representative_path`` set to the best candidate (None when
+        there is none).
 
     """
     _require_columns(missing, MISSING_ENTRY_COLUMNS, "missing-entries frame")
     remotes: list[dict[Any, Any]] = []
     for index, frame in enumerate(remote_indexes):
         _require_columns(frame, REMOTE_CANDIDATE_COLUMNS, f"remote index {index}")
-        remotes.extend(frame.to_dict("records"))
+        remotes.extend(
+            record for record in frame.to_dict("records") if _in_scope(record)
+        )
 
     groups: list[CandidateGroup] = []
     for entry in missing.to_dict("records"):
@@ -281,15 +404,14 @@ def group_candidates(
             key = (candidate.source, candidate.path)
             if key not in best or best[key].score < candidate.score:
                 best[key] = candidate
-        candidates = sorted(
-            best.values(), key=lambda candidate: (-candidate.score, candidate.path)
-        )
+        candidates = sorted(best.values(), key=_candidate_order)
         groups.append(
             CandidateGroup(
                 catalog_full_path=str(entry["catalog_full_path"]),
                 catalog_id_local=int(entry["catalog_id_local"]),
-                candidates=candidates,
+                candidates=candidates[:MAX_CANDIDATES],
                 representative_path=candidates[0].path if candidates else None,
+                candidate_count=len(candidates),
             )
         )
     return groups
