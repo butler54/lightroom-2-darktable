@@ -20,26 +20,37 @@ CATALOG_PATH = REFERENCE_ROOT / "2026_setup" / "consolidated" / "consolidated.lr
 NAS_INDEX_PATH = pathlib.Path("lightroom-darktable-donnager-development/relevant_files.csv")
 
 # --- Extension taxonomy (owner scope directive 2027-01-02; spec 002
-# Clarifications, research R9, tasks.md T002) ---
+# Clarifications, research R9/R11, tasks.md T002) ---
+#
+# config/taxonomy.yaml is the single source of truth (spec US4: no
+# code-embedded rule tables; research R11, issue #67). These sets must
+# stay in agreement with it, gated by the parametrized agreement test
+# in tests/lightroom_2_darktable/exclusions_test.py.
 #
 # In scope (the known-file universe, spec 002 data-model.md
 # FileRecord) is Lightroom-manageable content only: images (incl.
 # psd), raws, and movies (incl. mp4). The notebook's "metadata
 # companions" (pano, ai) and zip archives stay out of scope; xmp
-# sidecars are ignored (FR-015: never indexed as known files, never
-# bucketed). Out-of-scope extensions keep their reporting classes
-# below but never enter CONTENT_EXTENSIONS.
+# sidecars are the only metadata class and are ignored (FR-015: never
+# indexed as known files, never bucketed). Out-of-scope extensions
+# never enter CONTENT_EXTENSIONS.
 
 IMAGE_EXTENSIONS = {"jpg", "tif", "tiff", "png", "heic", "bmp", "gif", "jpeg", "hdr", "psd"}
 RAW_EXTENSIONS = {"cr2", "arw", "dng"}
-METADATA_EXTENSIONS = {"pano", "xmp", "ai"}
+METADATA_EXTENSIONS = {"xmp"}
 MOVIE_EXTENSIONS = {"mov", "m4v", "avi", "mp4"}
+# Out of scope entirely (research R11): no FileRecord rows. Carried here
+# only so feature-001 reports can flag these files, never bucket them.
+OUT_OF_SCOPE_EXTENSIONS = {"ai", "pano", "zip"}
+# Reporting class for the out-of-scope zip archives.
 ARCHIVE_EXTENSIONS = {"zip"}
 
 CONTENT_EXTENSIONS = IMAGE_EXTENSIONS | RAW_EXTENSIONS | MOVIE_EXTENSIONS
 # Feature-001 hashing/reporting set: content plus the report-only
 # companions above (out-of-scope files are flagged, never bucketed).
-RELEVANT_EXTENSIONS = CONTENT_EXTENSIONS | METADATA_EXTENSIONS | ARCHIVE_EXTENSIONS
+RELEVANT_EXTENSIONS = (
+    CONTENT_EXTENSIONS | METADATA_EXTENSIONS | ARCHIVE_EXTENSIONS | OUT_OF_SCOPE_EXTENSIONS
+)
 
 # --- Notebook discard rules (flags only — never scan filters, FR-001) ---
 
@@ -84,7 +95,10 @@ def classify_extension(extension: str) -> str:
 
     Returns:
         One of "image", "raw", "metadata", "movie", "archive", or "other"
-        per data-model.md FileRecord.extension_class.
+        per data-model.md FileRecord.extension_class. Out-of-scope
+        extensions (ai, pano) fall through to "other"; zip keeps its
+        "archive" reporting class (out-of-scope files are flagged,
+        never bucketed).
     """
     if extension in IMAGE_EXTENSIONS:
         return "image"
