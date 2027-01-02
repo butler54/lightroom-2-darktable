@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2025-present Chris Butler <chris@thebutlers.me>
 #
 # SPDX-License-Identifier: Apache-2.0
-"""Markdown report writers for the qualification report pack (T027/T029).
+"""Markdown report writers for the qualification report pack (T027a/T029).
 
 Renders the markdown half of data-model.md ``QualificationReport``
 (FR-013): the exclusion audit (``reports/exclusions-audit.md``), the
@@ -120,7 +120,7 @@ def write_exclusions_audit(
     *,
     provenance: Mapping[str, str],
 ) -> pathlib.Path:
-    """Write the exclusion audit report (FR-008, T027).
+    """Write the exclusion audit report (FR-008, T027a).
 
     Args:
         rules: Loaded ExclusionRule records.
