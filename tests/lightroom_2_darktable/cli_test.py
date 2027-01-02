@@ -915,7 +915,7 @@ def test_classify_missing_rules_dir_exits_2(
 def test_bucket23_propose_writes_draft_and_distribution(
     tmp_path: pathlib.Path, tree: pathlib.Path
 ) -> None:
-    """T019: propose writes a draft with approved_by: null plus a report."""
+    """T019: propose writes an empty draft with approved_by: null plus a report."""
     draft = tmp_path / "bucket23.yaml"
     result = runner.invoke(
         cli.app, ["bucket23", "propose", "--root", str(tree), "--write", str(draft)]
@@ -925,14 +925,52 @@ def test_bucket23_propose_writes_draft_and_distribution(
     rule = bucket23.load_bucket23_rule(draft)
     assert rule.approved_by is None
     assert rule.default == bucket23.DEFAULT_UNKNOWN
-    # one proposed matcher per top-level content directory (2020, movies)
-    assert [entry.id for entry in rule.export_rules] == [
-        "propose-2020",
-        "propose-movies",
-    ]
+    # the draft never pre-empts the owner's export-vs-import call (FR-004,
+    # issue #92): it ships empty rules for adjudication from the report
+    assert rule.export_rules == ()
+    assert rule.import_rules == ()
     report = tmp_path / "bucket23-distribution.md"
     assert report.exists()
-    assert "propose-2020" in report.read_text()
+    report_text = report.read_text()
+    # the report is the evidence: per-directory counts, not proposed rules
+    assert "| 2020 |" in report_text
+    assert "| 5 | cr2 x1, jpg x4 |" in report_text
+    assert "| movies |" in report_text
+    assert "| 1 | mov x1 |" in report_text
+
+
+def test_bucket23_propose_prunes_lightroom_stores(tmp_path: pathlib.Path) -> None:
+    """Issue #92: *.lrdata/*.lrcat-data files never enter the inventory."""
+    root = tmp_path / "volume"
+    camera = root / "camera-originals"
+    camera.mkdir(parents=True)
+    (camera / "orig.cr2").write_bytes(b"cr2")
+    (camera / "img.jpg").write_bytes(b"jpg")
+    previews = root / "2026_setup" / "consolidated Smart Previews.lrdata"
+    previews.mkdir(parents=True)
+    (previews / "smart.dng").write_bytes(b"dng")
+    (previews / "nested" / "deep.dng").mkdir(parents=True)
+    (previews / "nested" / "deep.dng" / "inner.dng").write_bytes(b"dng")
+    catalog_data = root / "2026_setup" / "consolidated.lrcat-data"
+    catalog_data.mkdir(parents=True)
+    (catalog_data / "internal.dng").write_bytes(b"dng")
+    draft = tmp_path / "bucket23.yaml"
+    result = runner.invoke(
+        cli.app, ["bucket23", "propose", "--root", str(root), "--write", str(draft)]
+    )
+    assert result.exit_code == 0, result.output
+    rule = bucket23.load_bucket23_rule(draft)
+    # the camera-originals directory is never classified as an export
+    assert rule.export_rules == ()
+    assert rule.import_rules == ()
+    report = (tmp_path / "bucket23-distribution.md").read_text()
+    # only the camera originals are counted; the stores contribute nothing
+    assert "| camera-originals |" in report
+    assert "| 2 | cr2 x1, jpg x1 |" in report
+    assert "consolidated Smart Previews.lrdata" not in report
+    assert "consolidated.lrcat-data" not in report
+    assert "| 2026_setup |" not in report
+    assert "dng" not in report
 
 
 def test_bucket23_propose_missing_root_exits_2(tmp_path: pathlib.Path) -> None:
