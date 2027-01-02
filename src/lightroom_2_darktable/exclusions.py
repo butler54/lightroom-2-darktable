@@ -146,9 +146,7 @@ def load_rules(config: pathlib.Path | str) -> list[ExclusionRule]:
         ExclusionRule records in load order.
 
     Raises:
-        ExclusionConfigError: naming the file, rule, and offending field.
-            A ``version`` key, when present, must equal 1 (a missing
-            ``version`` is allowed: older rules files predate the field).
+        ExclusionConfigError: If a rule is malformed or has an unsupported version.
     """
     path = pathlib.Path(config)
     files = _rule_files(path)
@@ -238,12 +236,7 @@ def load_taxonomy(config: pathlib.Path | str) -> Taxonomy:
         A :class:`Taxonomy` with provenance.
 
     Raises:
-        ExclusionConfigError: naming the file and offending field. All
-            four extension classes are required and no extension may
-            appear in more than one class; ``out_of_scope`` is required
-            (an explicit empty list is fine). A ``version`` key, when
-            present, must equal 1 (a missing ``version`` is allowed:
-            older taxonomy files predate the field).
+        ExclusionConfigError: If the taxonomy is malformed or has an unsupported version.
     """
     file = pathlib.Path(config)
     document = _read_yaml(file)
@@ -343,10 +336,7 @@ def load_path_mappings(config: pathlib.Path | str) -> PathMappings:
         A :class:`PathMappings` with provenance.
 
     Raises:
-        ExclusionConfigError: naming the file and offending field.
-            A ``version`` key, when present, must equal 1 (a missing
-            ``version`` is allowed: older mapping files predate the
-            field).
+        ExclusionConfigError: If the mappings are malformed or have an unsupported version.
     """
     file = pathlib.Path(config)
     document = _read_yaml(file)
@@ -386,12 +376,7 @@ def _check_version(file: pathlib.Path, document: object) -> None:
         document: The parsed document.
 
     Raises:
-        ExclusionConfigError: If a ``version`` key is present and is not
-            1. An absent ``version`` key is allowed: every shipped config
-            carries ``version: 1``, but absence must not break loaders so
-            hand-written and fixture files without the field still load
-            (the field's purpose is to reject future schema changes, not
-            to gate older files).
+        ExclusionConfigError: If a ``version`` key is present and is not 1.
     """
     if not isinstance(document, dict):
         return
