@@ -55,6 +55,17 @@ def test_indexer_imports_stdlib_only() -> None:
     assert not non_stdlib, f"non-stdlib imports: {non_stdlib}"
 
 
+def test_shipped_scripts_are_compilable_utf8_sources() -> None:
+    """Issue #102: indexer + hasher are valid UTF-8 Python sources.
+
+    The scripts are shipped as opaque files over scp, so a syntax error
+    would only surface ON the node after the run started; compiling them
+    here catches it before anything is shipped.
+    """
+    for path in (INDEXER, HASHER):
+        compile(path.read_text(encoding="utf-8"), str(path), "exec")
+
+
 def test_indexer_runs_on_fixture_tree(tree, tree_hashes) -> None:
     out_csv = tree.parent / "remote-index.csv"
     subprocess.run(

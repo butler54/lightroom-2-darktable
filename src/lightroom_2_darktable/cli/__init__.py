@@ -180,6 +180,35 @@ def _matched_shas(compare_indexes: list[pathlib.Path]) -> set[str]:
     return matched
 
 
+# Package root that ships the stdlib-only node-local scripts
+# (``src/lightroom_2_darktable``). The node-local commands resolve their
+# shipped scripts against THIS root (issue #102): ``__file__`` lives in
+# the ``cli/`` subpackage, so ``Path(__file__).parent`` pointed at
+# ``cli/remote/...`` and ``cli/content_hash.py``, which do not exist.
+# Module-level so tests can point it at a scratch tree.
+_PACKAGE_ROOT = pathlib.Path(__file__).parents[1]
+
+
+def _require_local_script(path: pathlib.Path, label: str) -> None:
+    """Exit 2 before any SSH/SCP when a local script is missing (#102).
+
+    Args:
+        path: Expected local path of the script to ship.
+        label: Human-readable script description for the error text.
+
+    Raises:
+        typer.Exit: Exit code 2 naming the expected path, so a bad
+            resolution fails fast instead of surfacing an scp error
+            after the run has already started shipping.
+    """
+    if not path.is_file():
+        console.err.print(
+            f"[red]{label} script {path} does not exist; refusing to "
+            "ship a nonexistent file over SSH/SCP[/red]"
+        )
+        raise typer.Exit(code=2)
+
+
 def _run_ssh(
     args: list[str], desc: str, host: str, *, allow_codes: tuple[int, ...] = (0,)
 ) -> subprocess.CompletedProcess[str]:
@@ -429,7 +458,8 @@ def fetch_remote_index(
             index; 3 when the remote indexer completed with unreadable
             files (the index is still repatriated and converted).
     """
-    indexer_local = pathlib.Path(__file__).parent / "remote" / "indexer.py"
+    indexer_local = _PACKAGE_ROOT / "remote" / "indexer.py"
+    _require_local_script(indexer_local, "remote indexer")
     run = outputs.new_run_dir(output_dir)
     # These /tmp paths live on the REMOTE node, not locally (S108 false
     # positive); the run-scoped names avoid collisions.
@@ -638,8 +668,10 @@ def content_hash_remote(
         raise typer.Exit(code=2)
     matched = _matched_shas(compare_index)
     run = outputs.new_run_dir(output_dir)
-    hasher_local = pathlib.Path(__file__).parent / "remote" / "content_hasher.py"
-    parser_local = pathlib.Path(__file__).parent / "content_hash.py"
+    hasher_local = _PACKAGE_ROOT / "remote" / "content_hasher.py"
+    parser_local = _PACKAGE_ROOT / "content_hash.py"
+    _require_local_script(hasher_local, "remote content hasher")
+    _require_local_script(parser_local, "content hash parser")
     # These /tmp paths live on the REMOTE node, not locally (S108 false
     # positive); the run-scoped names avoid collisions.
     remote_hasher = f"/tmp/l2d-content-hasher-{run.name}.py"  # noqa: S108
