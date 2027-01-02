@@ -69,12 +69,15 @@ l2d bucket23 propose [--root PATH] [--write PATH]
 l2d bucket23 approve --file PATH [--by NAME]
 ```
 
-- `propose` inventories the on-disk trees and writes a **draft** rule
-  file (`--write`, default `config/bucket23.yaml`) with
-  `approved_by: null` plus a distribution report of what each proposed
-  matcher covers (written next to the draft as
-  `<stem>-distribution.md`). It never overwrites an already-approved
-  rule (exit 2). Nothing is classified with it yet.
+- `propose` inventories the on-disk tree, pruning Lightroom
+  `*.lrdata`/`*.lrcat-data` store directories and counting only
+  in-scope content extensions, and writes a **draft** rule file
+  (`--write`, default `config/bucket23.yaml`) with `approved_by: null`
+  and empty `export_rules`/`import_rules`: export-vs-import
+  adjudication stays with the owner (FR-004). It also writes a
+  per-top-level-directory distribution report (not per-matcher) next
+  to the draft as `<stem>-distribution.md`. It never overwrites an
+  already-approved rule (exit 2). Nothing is classified with it yet.
 - `approve` stamps `approved_by` (`--by`, defaulting to the repo's git
   `user.email`) and bumps `version` after the owner reviews the
   proposal (validate_edit enforces version-bump-on-edit); it refuses

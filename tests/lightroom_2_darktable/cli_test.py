@@ -973,6 +973,45 @@ def test_bucket23_propose_prunes_lightroom_stores(tmp_path: pathlib.Path) -> Non
     assert "dng" not in report
 
 
+def test_bucket23_propose_ignores_non_regular_entries(
+    tmp_path: pathlib.Path,
+) -> None:
+    """os.walk filenames must still pass the regular-file guard."""
+    root = tmp_path / "volume"
+    camera = root / "camera"
+    camera.mkdir(parents=True)
+    (camera / "photo.jpg").write_bytes(b"jpg")
+    (camera / "alias.jpg").symlink_to("photo.jpg")
+    (camera / "broken.jpg").symlink_to("missing.jpg")
+    draft = tmp_path / "bucket23.yaml"
+    result = runner.invoke(
+        cli.app, ["bucket23", "propose", "--root", str(root), "--write", str(draft)]
+    )
+    assert result.exit_code == 0, result.output
+    report = (tmp_path / "bucket23-distribution.md").read_text()
+    # a symlink to a regular file is content; a broken *.jpg link is not
+    assert "| camera |" in report
+    assert "| 2 | jpg x2 |" in report
+
+
+def test_bucket23_propose_escapes_markdown_directory_names(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A `|` in a top-level directory cannot break the report table."""
+    root = tmp_path / "volume"
+    odd = root / "exports|2026"
+    odd.mkdir(parents=True)
+    (odd / "img.jpg").write_bytes(b"jpg")
+    draft = tmp_path / "bucket23.yaml"
+    result = runner.invoke(
+        cli.app, ["bucket23", "propose", "--root", str(root), "--write", str(draft)]
+    )
+    assert result.exit_code == 0, result.output
+    report = (tmp_path / "bucket23-distribution.md").read_text()
+    assert "| exports\\|2026 |" in report
+    assert "| exports|2026 |" not in report
+
+
 def test_bucket23_propose_missing_root_exits_2(tmp_path: pathlib.Path) -> None:
     """T019: an unmounted root is a bad input (exit 2)."""
     result = runner.invoke(

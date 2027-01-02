@@ -674,8 +674,19 @@ def _inventory(root: pathlib.Path) -> dict[str, dict[str, int]]:
         Mapping of top-level directory name (``.`` for files directly
         under the root) to a per-extension count, in walk order.
     """
+    def warn_walk_error(err: OSError) -> None:
+        # os.walk skips unreadable directories by default; surface the
+        # skipped subtree so the report cannot silently understate it.
+        path = getattr(err, "filename", None)
+        where = path if path is not None else root
+        console.err.print(
+            f"[yellow]warning: cannot read directory {where}: {err}[/yellow]"
+        )
+
     inventory: dict[str, dict[str, int]] = {}
-    for dirpath, dirnames, filenames in os.walk(root, topdown=True):
+    for dirpath, dirnames, filenames in os.walk(
+        root, topdown=True, onerror=warn_walk_error
+    ):
         dirnames[:] = [
             name for name in dirnames if not name.endswith(scanner.LRDATA_SUFFIXES)
         ]
@@ -685,9 +696,26 @@ def _inventory(root: pathlib.Path) -> dict[str, dict[str, int]]:
             extension = pathlib.Path(filename).suffix.lstrip(".").lower()
             if extension not in constants.CONTENT_EXTENSIONS:
                 continue
+            candidate = pathlib.Path(dirpath) / filename
+            if not candidate.is_file():
+                # os.walk lists broken symlinks and special files (FIFOs,
+                # sockets) as filenames; only regular files are content.
+                continue
             counts = inventory.setdefault(top, {})
             counts[extension] = counts.get(extension, 0) + 1
     return inventory
+
+
+def _md_cell(text: str) -> str:
+    """Escape text for safe interpolation into a Markdown table cell.
+
+    Args:
+        text: Raw cell content.
+
+    Returns:
+        Text with backslashes and pipes escaped.
+    """
+    return text.replace("\\", "\\\\").replace("|", "\\|")
 
 
 def _top_prefix(root: pathlib.Path, top: str) -> str:
@@ -794,7 +822,8 @@ def propose(
             f"{extension} x{count}" for extension, count in sorted(counts.items())
         )
         lines.append(
-            f"| {top} | `{_top_prefix(root, top)}` | {total} | {extensions} |"
+            f"| {_md_cell(top)} | `{_top_prefix(root, top)}` | {total} "
+            f"| {extensions} |"
         )
     lines.append("")
     report_path.write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8")
