@@ -42,7 +42,7 @@ Expected: all tests pass, including:
 ## Validate bucket-rule approval gate (FR-004)
 
 ```shell
-l2d classify --rules-dir config --bucket23 config/bucket23.yaml \
+l2d classify --bucket23 config/bucket23.yaml \
   --index <local file_index.parquet> --nas-index <nas parquet> \
   --donnager-index <donnager parquet> --output-dir /tmp/xdg-test
 ```
@@ -92,7 +92,7 @@ recorded for the resolution report.
 ## Full classification run
 
 ```shell
-l2d classify --rules-dir config --bucket23 config/bucket23.yaml \
+l2d classify --bucket23 config/bucket23.yaml \
   --index <local file_index.parquet> --nas-index <nas parquet> \
   --donnager-index <donnager parquet>
 ```
@@ -104,7 +104,7 @@ breakdown, per-rule exclusion audit, and missing-primaries status.
 ## Verify completion
 
 ```shell
-l2d exclusions audit --rules-dir config --index <local file_index.parquet>
+l2d exclusions audit --index <local file_index.parquet>
 ```
 
 Expected:

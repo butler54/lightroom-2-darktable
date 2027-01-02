@@ -59,8 +59,15 @@ CANDIDATE_GROUP_COLUMNS = (
     "state",
     "staged_path",
 )
-# Required column of the local index frame audited for exclusions.
-INDEX_PATH_COLUMNS = ("path",)
+# Required columns of the local index frame audited for exclusions; the
+# ``extension_class`` column scopes the audit to the image/movie
+# universe (FR-005), so wrong-shape frames fail clearly instead of
+# auditing out-of-scope rows.
+INDEX_PATH_COLUMNS = ("path", "extension_class")
+# The audited universe (FR-005 owner scope directive): exclusion rules
+# only ever target in-scope content, so metadata/other rows (e.g.
+# ``.DS_Store``, XMP sidecars — FR-015) are dropped before counting.
+AUDIT_SCOPE_CLASSES = frozenset({"image", "raw", "movie"})
 
 MIN_BUCKET = 1
 MAX_BUCKET = 8
@@ -124,8 +131,10 @@ def write_exclusions_audit(
 
     Args:
         rules: Loaded ExclusionRule records.
-        index: Local index frame (FileRecord shape); only its ``path``
-            column is audited.
+        index: Local index frame (FileRecord shape); only in-scope
+            image/raw/movie rows (``extension_class``, FR-005) are
+            audited — metadata/other rows are never exclusion
+            candidates.
         destination: Report path (conventionally ``reports/``).
         provenance: Run provenance (e.g. :func:`run_provenance` output).
 
@@ -133,21 +142,24 @@ def write_exclusions_audit(
         Path of the written ``exclusions-audit.md``.
     """
     _require_columns(index, INDEX_PATH_COLUMNS, "local index frame")
-    paths = [str(path) for path in index["path"].tolist()]
+    scoped = index[index["extension_class"].isin(AUDIT_SCOPE_CLASSES)]
+    paths = [str(path) for path in scoped["path"].tolist()]
     audits = exclusions.audit_rules(rules, paths)
     lines = [
         "# Exclusions audit",
         "",
         "Per-rule affected counts and samples for the declarative",
         "exclusion rules (FR-008). Disabled rules are listed but never",
-        "applied (data-model.md ExclusionRule.enabled).",
+        "applied (data-model.md ExclusionRule.enabled). Only in-scope",
+        "image/raw/movie rows are audited (FR-005); metadata and other",
+        "rows (e.g. .DS_Store) are never exclusion candidates.",
         "",
     ]
     lines.extend(_provenance_block(provenance))
     lines.extend([
         "## Summary",
         "",
-        f"- Files audited: {len(paths)}",
+        f"- Files audited: {len(paths)} (in-scope image/raw/movie rows)",
         f"- Rules: {len(rules)} ({sum(1 for rule in rules if rule.enabled)} enabled,"
         f" {sum(1 for rule in rules if not rule.enabled)} disabled)",
         "",

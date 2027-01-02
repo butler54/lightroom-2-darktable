@@ -79,8 +79,13 @@ _REQUIRED_INDEX_COLUMNS = (
 
 # --- Feature 002 defaults (contracts/cli.md) ---
 
-# Repo-relative declarative config and report locations.
+# Repo-relative declarative config and report locations. The
+# exclusion-rules default is the rules file itself, not the directory:
+# ``config/`` also holds non-rule documents (taxonomy.yaml,
+# path-mappings.yaml, bucket23.yaml) that the strict directory loader
+# must reject (issue #93).
 CONFIG_DIR = pathlib.Path("config")
+EXCLUSIONS_RULE_PATH = CONFIG_DIR / "exclusions.yaml"
 BUCKET23_RULE_PATH = CONFIG_DIR / "bucket23.yaml"
 REPORTS_DIR = pathlib.Path("reports")
 PRIMARY_CANDIDATES_TABLE = "primary_candidates"
@@ -507,7 +512,13 @@ def classify(
     index: pathlib.Path | None = None,
     nas_index_path: pathlib.Path | None = None,
     donnager_index: pathlib.Path | None = None,
-    rules_dir: pathlib.Path = CONFIG_DIR,
+    rules_dir: pathlib.Path = typer.Option(  # noqa: B008 (typer idiom)
+        EXCLUSIONS_RULE_PATH,
+        "--rules-dir",
+        help="Exclusion rules file (default: config/exclusions.yaml); a "
+        "directory is also accepted, but every *.yaml in it must be a "
+        "rules file.",
+    ),
     bucket23_path: pathlib.Path = typer.Option(  # noqa: B008 (typer idiom)
         BUCKET23_RULE_PATH,
         "--bucket23",
@@ -526,7 +537,9 @@ def classify(
         index: Local FileRecord parquet; defaults to the latest run.
         nas_index_path: nas index; defaults to the committed CSV.
         donnager_index: Optional donnager FileRecord parquet.
-        rules_dir: Declarative exclusion rules (``config/*.yaml``).
+        rules_dir: Declarative exclusion rules — the rules file
+            (default ``config/exclusions.yaml``) or a directory whose
+            ``*.yaml`` entries are all rules files.
         bucket23_path: Owner-approved bucket-2/3 rule file.
         output_dir: Run-dir root override.
 
@@ -1181,13 +1194,21 @@ app.add_typer(exclusions_app, name="exclusions")
 
 @exclusions_app.command()
 def audit(
-    rules_dir: pathlib.Path = CONFIG_DIR,
+    rules_dir: pathlib.Path = typer.Option(  # noqa: B008 (typer idiom)
+        EXCLUSIONS_RULE_PATH,
+        "--rules-dir",
+        help="Exclusion rules file (default: config/exclusions.yaml); a "
+        "directory is also accepted, but every *.yaml in it must be a "
+        "rules file.",
+    ),
     index: pathlib.Path | None = None,
 ) -> None:
     """Report per-rule affected counts and samples (FR-008).
 
     Args:
-        rules_dir: Declarative exclusion rules (``config/*.yaml``).
+        rules_dir: Declarative exclusion rules — the rules file
+            (default ``config/exclusions.yaml``) or a directory whose
+            ``*.yaml`` entries are all rules files.
         index: Local FileRecord parquet; defaults to the latest run.
 
     Raises:
@@ -1199,6 +1220,10 @@ def audit(
         raise typer.Exit(code=2)
     frame = _read_parquet(index_path, "index")
     _require_columns(frame, reporting.INDEX_PATH_COLUMNS, f"index {index_path}")
+    # The audited universe is the in-scope image/movie rows only
+    # (FR-005); metadata/other rows (e.g. .DS_Store) are never
+    # exclusion candidates.
+    frame = frame[frame["extension_class"].isin(reporting.AUDIT_SCOPE_CLASSES)]
     try:
         rules = exclusions_mod.load_rules(rules_dir)
     except exclusions_mod.ExclusionConfigError as exc:
