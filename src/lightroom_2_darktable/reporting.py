@@ -25,16 +25,18 @@ inputs, and rule versions).
 
 from __future__ import annotations
 
-import pathlib
 import posixpath
 import typing
-from collections.abc import Iterable, Mapping
 
 import pandas as pd
 
 from lightroom_2_darktable import exclusions
 from lightroom_2_darktable.__about__ import __version__
 from lightroom_2_darktable.primaries import GroupState
+
+if typing.TYPE_CHECKING:
+    import pathlib
+    from collections.abc import Iterable, Mapping
 
 EXCLUSIONS_AUDIT_REPORT = "exclusions-audit.md"
 BUCKET_MATRIX_REPORT = "bucket-matrix.md"
@@ -129,9 +131,6 @@ def write_exclusions_audit(
 
     Returns:
         Path of the written ``exclusions-audit.md``.
-
-    Raises:
-        ValueError: If the index frame has no ``path`` column.
     """
     _require_columns(index, INDEX_PATH_COLUMNS, "local index frame")
     paths = [str(path) for path in index["path"].tolist()]
@@ -201,9 +200,8 @@ def write_bucket_matrix(
     ]
     lines.extend(_provenance_block(provenance))
     lines.extend(["## Summary", "", f"- Total rows: {len(rows)}", ""])
-    header_cells = ["Bucket", "Meaning"] + sources + ["Total"]
-    lines.append("| " + " | ".join(header_cells) + " |")
-    lines.append("| " + " | ".join(["---"] * len(header_cells)) + " |")
+    header_cells = ["Bucket", "Meaning", *sources, "Total"]
+    lines.extend(("| " + " | ".join(header_cells) + " |", "| " + " | ".join(["---"] * len(header_cells)) + " |"))
     matrix: dict[tuple[int, str], int] = {}
     for row in rows:
         key = (int(row["bucket"]), str(row["source"]))
@@ -213,9 +211,7 @@ def write_bucket_matrix(
         lines.append(
             "| "
             + " | ".join(
-                [str(bucket), BUCKET_MEANINGS[bucket]]
-                + cells
-                + [str(sum(int(c) for c in cells))]
+                [str(bucket), BUCKET_MEANINGS[bucket], *cells, str(sum(int(c) for c in cells))]
             )
             + " |"
         )
@@ -223,14 +219,7 @@ def write_bucket_matrix(
         str(sum(matrix.get((bucket, source), 0) for bucket in buckets))
         for source in sources
     ]
-    lines.append(
-        "| "
-        + " | ".join(
-            ["**Total**", ""] + row_totals + [str(sum(int(c) for c in row_totals))]
-        )
-        + " |"
-    )
-    lines.append("")
+    lines.extend(("| " + " | ".join(["**Total**", "", *row_totals, str(sum(int(c) for c in row_totals))]) + " |", ""))
     lines.extend(_per_directory_breakdown(rows, buckets))
     return _write_report(destination, lines)
 
@@ -279,10 +268,8 @@ def write_missing_primaries(
     lines.extend(_provenance_block(provenance))
     lines.extend(["## Summary", ""])
     by_state = _partition_groups(rows)
-    lines.append("| State | Groups |")
-    lines.append("| --- | --- |")
-    for state in _GROUP_STATE_ORDER:
-        lines.append(f"| {state.value} | {len(by_state[state])} |")
+    lines.extend(("| State | Groups |", "| --- | --- |"))
+    lines.extend(f"| {state.value} | {len(by_state[state])} |" for state in _GROUP_STATE_ORDER)
     lines.append("")
     for state in _GROUP_STATE_ORDER:
         lines.extend(_render_group_section(state, by_state[state], groups.columns))
@@ -335,8 +322,7 @@ def _provenance_block(provenance: Mapping[str, str]) -> list[str]:
         Markdown lines for the provenance section.
     """
     lines = ["## Run provenance", "", "| Key | Value |", "| --- | --- |"]
-    for key in sorted(provenance):
-        lines.append(f"| {key} | {provenance[key]} |")
+    lines.extend(f"| {key} | {provenance[key]} |" for key in sorted(provenance))
     lines.append("")
     return lines
 
@@ -361,8 +347,7 @@ def _render_rule_audit(audit: exclusions.RuleAudit) -> list[str]:
         "",
     ]
     if audit.samples:
-        lines.append("Samples:")
-        lines.append("")
+        lines.extend(("Samples:", ""))
         lines.extend(f"- `{sample}`" for sample in audit.samples)
     else:
         lines.append("No matching files.")
@@ -393,28 +378,24 @@ def _per_directory_breakdown(
             unpathed += 1
             continue
         directory = posixpath.dirname(str(path))
-        counts = directories.setdefault(directory, {bucket: 0 for bucket in buckets})
+        counts = directories.setdefault(directory, dict.fromkeys(buckets, 0))
         counts[int(row["bucket"])] += 1
     lines = ["## Per-directory breakdown", ""]
     if unpathed:
-        lines.append(
-            f"Rows without a path ({unpathed}) are counted in the matrix only."
-        )
-        lines.append("")
+        lines.extend((f"Rows without a path ({unpathed}) are counted in the matrix only.", ""))
     present_buckets = [
         bucket
         for bucket in buckets
         if any(counts.get(bucket) for counts in directories.values())
     ]
     header_cells = ["Directory"] + [f"Bucket {b}" for b in present_buckets] + ["Total"]
-    lines.append("| " + " | ".join(header_cells) + " |")
-    lines.append("| " + " | ".join(["---"] * len(header_cells)) + " |")
+    lines.extend(("| " + " | ".join(header_cells) + " |", "| " + " | ".join(["---"] * len(header_cells)) + " |"))
     for directory in sorted(directories):
         counts = directories[directory]
         cells = [str(counts.get(bucket, 0)) for bucket in present_buckets]
         lines.append(
             "| "
-            + " | ".join([directory] + cells + [str(sum(int(c) for c in cells))])
+            + " | ".join([directory, *cells, str(sum(int(c) for c in cells))])
             + " |"
         )
     lines.append("")
@@ -488,18 +469,14 @@ def _render_group_section(
     }
     lines = [f"## {labels[state]}", ""]
     if not rows:
-        lines.append("No groups.")
-        lines.append("")
+        lines.extend(("No groups.", ""))
         return lines
     if state is GroupState.CONFIRMED:
-        lines.append("| Catalog path | Catalog id | Staged path |")
-        lines.append("| --- | --- | --- |")
+        lines.extend(("| Catalog path | Catalog id | Staged path |", "| --- | --- | --- |"))
     elif "representative_path" in columns:
-        lines.append("| Catalog path | Catalog id | Representative |")
-        lines.append("| --- | --- | --- |")
+        lines.extend(("| Catalog path | Catalog id | Representative |", "| --- | --- | --- |"))
     else:
-        lines.append("| Catalog path | Catalog id |")
-        lines.append("| --- | --- |")
+        lines.extend(("| Catalog path | Catalog id |", "| --- | --- |"))
     for row in rows:
         path = str(row["catalog_full_path"])
         identifier = str(row["catalog_id_local"])
@@ -524,5 +501,5 @@ def _write_report(destination: pathlib.Path, lines: Iterable[str]) -> pathlib.Pa
         The path of the written report.
     """
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text("\n".join(lines).rstrip("\n") + "\n")
+    destination.write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8")
     return destination
