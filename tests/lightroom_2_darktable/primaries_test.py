@@ -430,7 +430,7 @@ def test_rejected_group_leaves_no_files(tmp_path: Any) -> None:
         primaries.reject_group,
         primaries.mark_unresolved,
     ):
-        with pytest.raises(primaries.InvalidStateTransitionError):
+        with pytest.raises(primaries.InvalidStateTransitionError, match="proposed"):
             action(group)
 
 
@@ -448,11 +448,11 @@ def test_unresolved_is_terminal_bucket_8(tmp_path: Any) -> None:
         primaries.reject_group,
         primaries.mark_unresolved,
     ):
-        with pytest.raises(primaries.InvalidStateTransitionError):
+        with pytest.raises(primaries.InvalidStateTransitionError, match="proposed"):
             action(group)
 
 
-def test_confirm_requires_a_candidate(tmp_path: Any) -> None:
+def test_confirm_requires_a_candidate() -> None:
     """data-model: an empty group cannot be confirmed, only rejected/unresolved."""
     group = primaries.CandidateGroup(
         catalog_full_path="/catalog/2020/img_missing.jpg",
@@ -460,7 +460,7 @@ def test_confirm_requires_a_candidate(tmp_path: Any) -> None:
         candidates=[],
         representative_path=None,
     )
-    with pytest.raises(primaries.InvalidStateTransitionError):
+    with pytest.raises(primaries.InvalidStateTransitionError, match="candidate"):
         primaries.confirm_group(group)
     primaries.mark_unresolved(group)
     assert group.state is primaries.GroupState.UNRESOLVED
@@ -475,17 +475,17 @@ def test_decisions_only_start_from_proposed(tmp_path: Any) -> None:
         primaries.reject_group,
         primaries.mark_unresolved,
     ):
-        with pytest.raises(primaries.InvalidStateTransitionError):
+        with pytest.raises(primaries.InvalidStateTransitionError, match="proposed"):
             action(group)
     assert group.state is primaries.GroupState.CONFIRMED
 
 
 def test_group_candidates_requires_columns() -> None:
     """Wrong-shape inputs raise a clear error (exit 2 at the CLI boundary)."""
-    with pytest.raises(ValueError) as error:
+    with pytest.raises(ValueError, match="required columns") as error:
         primaries.group_candidates(pd.DataFrame({"path": []}), [])
     assert "catalog_full_path" in str(error.value)
-    with pytest.raises(ValueError) as error:
+    with pytest.raises(ValueError, match="required columns") as error:
         primaries.group_candidates(
             missing_frame([
                 {

@@ -186,8 +186,6 @@ def find_missing_entries(images: pd.DataFrame) -> pd.DataFrame:
         ``capture_time`` when the input carries it), one row per
         catalog entry with no file at ``full_path``.
 
-    Raises:
-        ValueError: If required columns are absent.
     """
     _require_columns(images, CATALOG_IMAGE_COLUMNS, "catalog image frame")
     missing = images[
@@ -260,8 +258,6 @@ def group_candidates(
         sorted best score first, ``representative_path`` set to the
         best candidate (None when there is none).
 
-    Raises:
-        ValueError: If a frame is missing required columns.
     """
     _require_columns(missing, MISSING_ENTRY_COLUMNS, "missing-entries frame")
     remotes: list[dict[Any, Any]] = []
@@ -334,9 +330,6 @@ def confirm_group(group: CandidateGroup) -> None:
     Args:
         group: The group whose candidate is accepted.
 
-    Raises:
-        InvalidStateTransitionError: If the group is not ``proposed``
-            or has no candidates.
     """
     _decide(group, GroupState.CONFIRMED, require_candidate=True)
 
@@ -347,8 +340,6 @@ def reject_group(group: CandidateGroup) -> None:
     Args:
         group: The group being discarded from consideration.
 
-    Raises:
-        InvalidStateTransitionError: If the group is not ``proposed``.
     """
     _decide(group, GroupState.REJECTED)
 
@@ -359,8 +350,6 @@ def mark_unresolved(group: CandidateGroup) -> None:
     Args:
         group: The group the owner declares unresolvable (SC-006).
 
-    Raises:
-        InvalidStateTransitionError: If the group is not ``proposed``.
     """
     _decide(group, GroupState.UNRESOLVED)
 
