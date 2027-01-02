@@ -21,6 +21,9 @@ import sys
 HASH_CHUNK = 1024 * 1024
 # usage: python3 indexer.py <root> <output.csv>
 EXPECTED_ARGV = 3
+# Lightroom internal stores: preview/index data, never real images
+# (owner clarification 2027-01-01). Their contents are skipped.
+LRDATA_SUFFIXES = (".lrdata", ".lrcat-data")
 RELEVANT_EXTENSIONS = {
     "jpg", "tif", "tiff", "png", "heic", "bmp", "gif", "jpeg", "hdr",
     "cr2", "arw", "dng",
@@ -75,7 +78,10 @@ def main(argv):
     with open(out_path, "w", newline="", encoding="utf-8") as out:
         writer = csv.writer(out)
         writer.writerow(["", "paths", "extensions", "file_name", "directory", "sha"])
-        for dirpath, _dirnames, filenames in os.walk(root):
+        for dirpath, dirnames, filenames in os.walk(root):
+            # T051 parity: prune Lightroom internal stores (previews).
+            internal = [name for name in dirnames if name.endswith(LRDATA_SUFFIXES)]
+            dirnames[:] = [name for name in dirnames if name not in internal]
             for filename in sorted(filenames):
                 path = os.path.join(dirpath, filename)
                 extension = os.path.splitext(filename)[1].lstrip(".").lower()

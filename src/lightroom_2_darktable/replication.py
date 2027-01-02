@@ -66,11 +66,14 @@ def replication(
 
     Returns:
         One row per nas entry (SC-003): ``nas_path``, ``sha256``,
-        ``display_hint_path``, ``extension``, ``extension_class``,
+        ``display_hint_path``, ``unmappable_path`` (nas path matched no
+        PathMapping root, T031), ``extension``, ``extension_class``,
         ``status`` (``replicated`` | ``missing-locally`` |
-        ``not-relevant``), ``matched_local_paths``, ``hint_path_matched``,
-        ``excluded_dir_match``, ``collection_member``, ``pick``,
-        ``expected_discarded`` (data-model.md replication).
+        ``not-relevant``), ``unhashed_source`` (sha missing — file was
+        unreadable at the source node, T047), ``matched_local_paths``,
+        ``hint_path_matched``, ``excluded_dir_match``,
+        ``collection_member``, ``pick``, ``expected_discarded``
+        (data-model.md replication).
     """
     local_paths_by_sha: dict[str, list[str]] = {}
     for row in local_index[local_index["sha256"].notna()].to_dict("records"):
@@ -95,6 +98,11 @@ def replication(
         else:
             status = "missing-locally"
 
+        # T047: sha missing means the file was unreadable at the source
+        # node — flag it so the scorecard never silently folds source
+        # errors into genuine replication gaps.
+        unhashed_source = not sha
+
         member, pick = (
             context.get(sha, (None, None)) if matched and sha else (None, None)
         )
@@ -117,6 +125,7 @@ def replication(
                 "extension": row["extension"],
                 "extension_class": row["extension_class"],
                 "status": status,
+                "unhashed_source": unhashed_source,
                 "matched_local_paths": matched,
                 "hint_path_matched": (hint in matched) if matched else False,
                 "excluded_dir_match": excluded,
@@ -135,6 +144,7 @@ def replication(
             "extension",
             "extension_class",
             "status",
+            "unhashed_source",
             "matched_local_paths",
             "hint_path_matched",
             "excluded_dir_match",
@@ -152,8 +162,12 @@ def summarize(frame: pd.DataFrame) -> dict[str, int]:
         frame: Result of :func:`replication`.
 
     Returns:
-        Counts per status plus ``expected-discarded-missing`` — the
-        missing-locally rows matching the notebook discard rules (FR-012).
+        Counts per status, plus ``expected-discarded-missing``
+        (missing-locally rows matching the notebook discard rules,
+        FR-012), ``unmappable-paths`` (nas paths matching no
+        PathMapping root), and ``unhashed-source`` (rows whose sha was
+        missing because the file was unreadable at the source node,
+        T047).
     """
     counts = frame["status"].value_counts().to_dict()
     discarded_missing = int(
@@ -164,4 +178,5 @@ def summarize(frame: pd.DataFrame) -> dict[str, int]:
     summary = {status: int(counts.get(status, 0)) for status in ("replicated", "missing-locally", "not-relevant")}
     summary["expected-discarded-missing"] = discarded_missing
     summary["unmappable-paths"] = int(frame["unmappable_path"].eq(True).sum())
+    summary["unhashed-source"] = int(frame["unhashed_source"].eq(True).sum())
     return summary

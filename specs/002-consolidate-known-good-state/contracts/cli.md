@@ -1,0 +1,120 @@
+# CLI Contract: `l2d` (feature 002 additions)
+
+Phase 1 output. Extends feature 001's contract (see
+`specs/001-qualify-image-libraries/contracts/cli.md`). All global
+invariants from that contract hold: read-only against inputs; writes
+confined to the XDG data dir (runs/tables) and repo `reports/`/`config/`;
+no file moved, renamed, or deleted; NAS/donnager contacted only via the
+node-local `fetch-remote-index` path.
+
+## Global invariants (unchanged)
+
+- **Read-only**: the only writes are under
+  `platformdirs.user_data_dir("lightroom_2_darktable")/runs/<timestamp>/`
+  plus `reports/` and `config/` in the repository.
+- **Exit codes**: `0` success; `2` bad/missing input (unmounted volume,
+  missing catalog/index/rules, wrong-shape parquet); `3` completed with
+  unreadable-file errors.
+- **Never deletes**, even in staging: accepted candidate files are
+  *copied* to the catalog path; sources stay untouched.
+
+## `l2d content-hash`
+
+Build metadata-stripped content hashes for the unmatched remainder
+(research R7: reuse existing SHA-256 matches; hash only unmatched rows).
+
+```text
+l2d content-hash [--index PATH] [--source local|nas|donnager] [--output-dir PATH]
+```
+
+- Reads a FileRecord index (parquet), selects rows whose `sha256` is
+  unmatched in the population being compared, and computes
+  `content_hash` per `content_hash.py` (research R1–R5).
+- Writes `content_hash.parquet` (FileRecord columns + `content_hash`,
+  `content_hash_status`) + manifest into a new run dir.
+- `hash-error` rows carry `content_hash_status=error` and flow to
+  bucket 7 (FR-005).
+
+## `l2d classify`
+
+Assign every known file to exactly one bucket (1–8) using declarative
+rules.
+
+```text
+l2d classify [--catalog-path PATH] [--index PATH] [--nas-index PATH]
+             [--donnager-index PATH] [--rules-dir PATH]
+             [--bucket23 PATH] [--output-dir PATH]
+```
+
+- Inputs: consolidated catalog, local index, nas index, optional
+  donnager index, `config/*.yaml` exclusion rules, and the
+  owner-approved `config/bucket23.yaml`.
+- **Fails closed**: if `bucket23.yaml` has `approved_by: null`, no
+  bucket 2/3 assignments are made and files requiring the rule remain
+  unclassified rather than misassigned (FR-004). `config/` rule
+  provenance is echoed into the run.
+- Produces `buckets.parquet` (one row per known file with `bucket`,
+  `rule_id`, `evidence`) and the bucket matrix markdown under
+  `reports/`.
+- Bucket 8 (known missing everywhere) is terminal and reported;
+  bucket 7 must be empty for the completion signal.
+
+## `l2d bucket23`
+
+Derive and approve the bucket-2/3 rule (US2 flow).
+
+```text
+l2d bucket23 propose [--root PATH] [--write PATH]
+l2d bucket23 approve --file PATH
+```
+
+- `propose` inventories on-disk trees and writes a **draft** rule file
+  with `approved_by: null` plus a distribution report of what each
+  proposed matcher covers. Nothing is classified with it yet.
+- `approve` stamps `approved_by`/`version` after the owner reviews the
+  proposal; only then does `l2d classify` use it.
+
+## `l2d primaries`
+
+Heuristic candidate generation + visual confirmation for the ~40
+catalog-missing entries.
+
+```text
+l2d primaries [--catalog-path PATH] [--index PATH]
+              [--nas-index PATH] [--donnager-index PATH]
+              [--state PATH] [--output-dir PATH]
+l2d primaries --confirm GROUP [--copy] [--reject GROUP]
+l2d primaries --unresolved GROUP
+```
+
+- Generates `primary_candidates.parquet`: candidate groups by
+  filename + directory + EXIF capture date, each with a
+  `representative_path` for visual comparison and a `state`
+  (`proposed`).
+- `--confirm GROUP` records the owner's decision; with `--copy` it
+  copies (never moves) the accepted candidate to the exact catalog
+  path; `--unresolved` records the terminal bucket-8 decision. `--reject`
+  removes the group from consideration without copying.
+- Interactive review (which groups to confirm/reject) is owner-driven;
+  the CLI only records decisions.
+
+## `l2d exclusions`
+
+Audit the declarative exclusion rules.
+
+```text
+l2d exclusions audit [--rules-dir PATH] [--index PATH]
+```
+
+- Reports per-rule affected counts and samples across the local index
+  (the rules are hard first-pass exclusions for classification).
+
+## Existing commands reused
+
+- `l2d scan` — local index (now with `.lrdata` pruning, microsecond run
+  dirs, error reconciliation).
+- `l2d qualify`, `l2d replicate` — feature 001 scorecards, still
+  available; the bucket matrix supersedes them for decision-making but
+  does not replace them.
+- `l2d fetch-remote-index` — node-local index collection; the shipped
+  indexer is stdlib-only and now also prunes Lightroom stores.

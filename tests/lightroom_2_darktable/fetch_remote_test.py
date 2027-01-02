@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
 import subprocess
 from typing import Any
@@ -176,3 +177,31 @@ def test_fetch_remote_index_corrupt_repatriated_csv_exits_2(
     # T043 (issue #34): the exit-2 path must carry the clear message,
     # not just a different exit code from a pandas traceback.
     assert "cannot read repatriated index" in result.output
+
+
+def test_fetch_remote_index_manifest_error_count(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """T049: sha-less repatriated rows land in the manifest error_count."""
+
+    def on_call(index: int, args: list[str]) -> None:
+        if index == 2:
+            # one valid row, one sha-less row (unreadable at the source)
+            pathlib.Path(args[3]).write_text(
+                GOOD_CSV
+                + "4,/mnt/photos/broken.jpg,jpg,broken.jpg,/mnt/photos,\n"
+            )
+
+    fake_run, _calls = fake_run_factory(
+        [(0, ""), (3, "l2d-indexer: 1 files were unreadable\n"), (0, ""), (0, "")],
+        on_call=on_call,
+    )
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    result = runner.invoke(
+        cli.app,
+        ["fetch-remote-index", "--host", "user@example", "--output-dir", str(tmp_path)],
+    )
+    assert result.exit_code == 3
+    runs = sorted((tmp_path / "runs").iterdir())
+    manifest = json.loads((runs[-1] / "manifest.json").read_text())
+    assert manifest["error_count"] == 1

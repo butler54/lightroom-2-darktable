@@ -53,3 +53,27 @@ def test_indexer_runs_on_fixture_tree(tree, tree_hashes) -> None:
     assert str(tree / "2020" / "img_a.xmp") in rows
     # walk covers nested dirs
     assert str(tree / "2020" / "copy" / "img_a_copy.jpg") in rows
+
+
+def test_indexer_skips_lightroom_internal_stores(tree) -> None:
+    """T051 parity: .lrdata stores are pruned by the node-local indexer
+    too (owner clarification: previews on all systems)."""
+    store = tree / "catalog Smart Previews.lrdata" / "0"
+    store.mkdir(parents=True)
+    (store / "PREVIEW.dng").write_text("fake preview dng")
+    out_csv = tree.parent / "remote-index-lrdata.csv"
+    try:
+        subprocess.run(
+            [sys.executable, "-S", str(INDEXER), str(tree), str(out_csv)],
+            check=True,
+            timeout=60,
+        )
+    finally:
+        (store / "PREVIEW.dng").unlink()
+        store.rmdir()
+        (tree / "catalog Smart Previews.lrdata").rmdir()
+    with out_csv.open(encoding="utf-8") as handle:
+        paths = [row["paths"] for row in csv.DictReader(handle)]
+    assert not any("lrdata" in p for p in paths)
+    # real files beside the store are still indexed
+    assert str(tree / "2020" / "img_a.jpg") in paths

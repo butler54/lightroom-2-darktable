@@ -11,21 +11,22 @@ implementation); all tables are written under
 One row per enumerated file. Local scan and nas index are normalized into
 this shape.
 
-| Field                | Type                                                                   | Source / Notes                                                                                |
-| -------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `source`             | enum `local` \| `nas`                                                  | local scan or `relevant_files.csv`                                                            |
-| `path`               | string                                                                 | original path as seen at the source (nas paths stay `/mnt/photos/...`)                        |
-| `display_hint_path`  | string                                                                 | PathMapping-applied local hint; `null` + `unmappable_path=true` if no rule matches (nas only) |
-| `file_name`          | string                                                                 |                                                                                               |
-| `directory`          | string                                                                 | parent dir of `path`                                                                          |
-| `extension`          | string                                                                 | lowercased suffix                                                                             |
-| `extension_class`    | enum `image` \| `raw` \| `metadata` \| `movie` \| `archive` \| `other` | FR-002 taxonomy; `content` = image+raw+movie (derived, not stored)                            |
-| `sha256`             | string \| null                                                         | computed for relevant extensions (local); from CSV (nas); null otherwise                      |
-| `byte_size`          | int64 \| null                                                          |                                                                                               |
-| `mtime`              | timestamp \| null                                                      |                                                                                               |
-| `readable`           | bool \| null                                                           | local only; `false` + `error` detail on IO failure                                            |
-| `excluded_dir_match` | bool                                                                   | notebook excluded-dir prefixes; flag only, never a filter (FR-001)                            |
-| `unmappable_path`    | bool                                                                   | true when no display-hint rule applies                                                        |
+| Field                | Type                                                                   | Source / Notes                                                                                                                                                        |
+| -------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source`             | enum `local` \| `nas`                                                  | local scan or `relevant_files.csv`                                                                                                                                    |
+| `path`               | string                                                                 | original path as seen at the source (nas paths stay `/mnt/photos/...`)                                                                                                |
+| `display_hint_path`  | string                                                                 | PathMapping-applied local hint; `null` + `unmappable_path=true` if no rule matches (nas only)                                                                         |
+| `file_name`          | string                                                                 |                                                                                                                                                                       |
+| `directory`          | string                                                                 | parent dir of `path`                                                                                                                                                  |
+| `extension`          | string                                                                 | lowercased suffix                                                                                                                                                     |
+| `extension_class`    | enum `image` \| `raw` \| `metadata` \| `movie` \| `archive` \| `other` | FR-002 taxonomy; `content` = image+raw+movie (derived, not stored)                                                                                                    |
+| `sha256`             | string \| null                                                         | computed for relevant extensions (local); from CSV (nas); null otherwise                                                                                              |
+| `byte_size`          | int64 \| null                                                          |                                                                                                                                                                       |
+| `mtime`              | timestamp \| null                                                      |                                                                                                                                                                       |
+| `readable`           | bool \| null                                                           | local only; `false` + `error` detail on IO failure                                                                                                                    |
+| `excluded_dir_match` | bool                                                                   | notebook excluded-dir prefixes; flag only, never a filter (FR-001)                                                                                                    |
+| `lightroom_internal` | bool                                                                   | `True` only on the single audit row per pruned `*.lrdata` / `*.lrcat-data` directory (preview/index data, owner clarification 2027-01-01); contents are never indexed |
+| `unmappable_path`    | bool                                                                   | true when no display-hint rule applies                                                                                                                                |
 
 Validation: `sha256` MUST be present for `content`-class rows (local);
 `readable=false` rows MUST appear in the summary error count (SC-001
@@ -92,6 +93,7 @@ companion image): `path`, `issue`, `extension_class`.
 | `display_hint_path`             | string \| null                                           |                                                                       |
 | `extension` / `extension_class` | string / enum                                            |                                                                       |
 | `status`                        | enum `replicated` \| `missing-locally` \| `not-relevant` | hash-only: `replicated` iff sha256 found in local index               |
+| `unhashed_source`               | bool                                                     | sha missing: file unreadable at the source node (T047)                |
 | `matched_local_paths`           | list[string]                                             | actual local location(s) of the match                                 |
 | `hint_path_matched`             | bool \| null                                             | whether any match sits at the display hint path                       |
 | `excluded_dir_match`            | bool                                                     | discard input 1                                                       |
@@ -101,7 +103,9 @@ companion image): `path`, `issue`, `extension_class`.
 
 Validation (SC-003/SC-004): every nas entry has exactly one status;
 `replicated + missing-locally` = count of relevant nas entries; summary
-additionally reports "missing-locally but expected-discarded".
+additionally reports "missing-locally but expected-discarded", the
+unmappable-path count, and the unreadable-at-source (`unhashed-source`)
+count.
 
 ### PathMapping (constants, not persisted)
 

@@ -34,6 +34,41 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
+# Minimum FileRecord columns the qualification/replication paths
+# dereference (data-model.md FileRecord); wrong-shape parquet inputs exit 2
+# (T045). `source` and `display_hint_path` are required because
+# qual.duplicates selects them (T046).
+_REQUIRED_INDEX_COLUMNS = (
+    "path",
+    "sha256",
+    "extension",
+    "extension_class",
+    "source",
+    "display_hint_path",
+)
+
+
+def _require_index_columns(
+    frame: pd.DataFrame, index_path: pathlib.Path
+) -> None:
+    """Exit 2 when a local index parquet lacks required columns (T045).
+
+    Args:
+        frame: The freshly read local index.
+        index_path: Its path, for the error message.
+
+    Raises:
+        typer.Exit: Exit code 2 with a clear message.
+    """
+    missing = [
+        column for column in _REQUIRED_INDEX_COLUMNS if column not in frame.columns
+    ]
+    if missing:
+        console.err.print(
+            f"[red]index {index_path} is missing required columns: {missing}[/red]"
+        )
+        raise typer.Exit(code=2)
+
 
 @app.command()
 def scan(
@@ -110,6 +145,7 @@ def qualify(
     except (OSError, ValueError) as exc:
         console.err.print(f"[red]cannot read index {index_path}: {exc}[/red]")
         raise typer.Exit(code=2) from exc
+    _require_index_columns(local_index, index_path)
     try:
         images = catalog.load_images(catalog_path)
     except (sqlite3.DatabaseError, pd.errors.DatabaseError) as exc:
@@ -178,6 +214,7 @@ def replicate(
     except (OSError, ValueError) as exc:
         console.err.print(f"[red]cannot read index {index_path}: {exc}[/red]")
         raise typer.Exit(code=2) from exc
+    _require_index_columns(local_index, index_path)
 
     try:
         images = catalog.load_images(catalog_path)
@@ -204,7 +241,9 @@ def replicate(
         run,
         inputs=manifest,
         row_counts={"replication": len(result)},
-        error_count=0,
+        # T049: unreadable-at-source rows are failures the manifest must
+        # record, mirroring the summary line (data-model.md manifest).
+        error_count=counts["unhashed-source"],
     )
     relevant = counts["replicated"] + counts["missing-locally"]
     summary = (
@@ -214,6 +253,7 @@ def replicate(
         f" (of which expected-discarded: {counts['expected-discarded-missing']})\n"
         f"  not-relevant: {counts['not-relevant']}\n"
         f"  unmappable nas paths: {counts['unmappable-paths']}\n"
+        f"  unreadable at source: {counts['unhashed-source']}\n"
         f"  reconciliation: replicated + missing-locally = {relevant} relevant entries\n"
         f"  table: {table_path}"
     )
@@ -288,11 +328,13 @@ def fetch_remote_index(
         console.err.print(f"[red]cannot read repatriated index {local_csv}: {exc}[/red]")
         raise typer.Exit(code=2) from exc
     table_path = outputs.write_table(frame, "remote_index", run)
+    # T049: sha-less rows = files unreadable at the source node.
+    unhashed = int((frame["sha256"].isna() | ~frame["sha256"].astype(bool)).sum())
     outputs.write_manifest(
         run,
         inputs={"host": host, "root": root},
         row_counts={"remote_index": len(frame)},
-        error_count=0,
+        error_count=unhashed,
     )
     warning = (
         "\n".join(line for line in remote.stderr.splitlines() if "unreadable" in line)

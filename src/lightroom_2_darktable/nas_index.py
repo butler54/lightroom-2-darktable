@@ -37,12 +37,23 @@ def load_nas_index(index_path: pathlib.Path) -> pd.DataFrame:
 
     Raises:
         FileNotFoundError: If the index file does not exist.
+        ValueError: If a parquet index is missing required columns (T045).
     """
     if not index_path.exists():
         msg = f"nas index {index_path} does not exist"
         raise FileNotFoundError(msg)
     if index_path.suffix == ".parquet":
         raw = pd.read_parquet(index_path)
+        # T045: the parquet branch has no usecols protection — enforce the
+        # relevant_files schema explicitly so a wrong-shape file raises a
+        # clear ValueError (exit 2 at the CLI boundary) instead of KeyError.
+        missing = [column for column in CSV_COLUMNS if column not in raw.columns]
+        if missing:
+            msg = (
+                f"nas index {index_path} is missing required columns: {missing} "
+                f"(expected {CSV_COLUMNS})"
+            )
+            raise ValueError(msg)
     else:
         raw = pd.read_csv(index_path, usecols=CSV_COLUMNS)
 

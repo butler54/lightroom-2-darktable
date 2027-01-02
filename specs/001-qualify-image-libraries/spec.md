@@ -21,6 +21,10 @@
 - Additional refinement: The combined dedup table MUST carry Lightroom-comparison context derived from the CURRENT consolidated catalog (`/Volumes/photos-new/2026_setup/consolidated/consolidated.lrcat`) — indexed yes/no plus collection membership and pick flag per member (local or nas-sourced) — NOT the notebook's stale in-Lightroom flags (computed from the old `catalog-2-v13.lrcat`); the consolidated catalog is the only Lightroom authority for this feature.
 - Additional input: Remote data collection MUST run locally on the source node — SSH to the node, execute the indexer there with its own Python, and repatriate the results — rather than interrogating the remote filesystem over SSH/mounts file-by-file. This applies to both donnager (`chris@donnager-linux.story-beta.ts.net`) and the nas (`root@nas.story-beta.ts.net`); both run Python 3.13+.
 
+### Session 2027-01-01
+
+- Additional input: `*.lrdata` folders (Smart Previews, Previews, Helper) and `*.lrcat-data` are Lightroom internal index/metadata stores that hold only previews — never real images (owner clarification). The scanner AND the node-local remote indexer (FR-013/R12) MUST prune them from the walk (no hashing of preview DNGs) — the scanner records one auditable row per store directory; content qualification (unknown-to-Lightroom, duplicates, companions, replication) MUST never treat their contents as photo content.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Local completeness qualification of the reference set (Priority: P1)
@@ -178,7 +182,11 @@ fixtures. Delivers value on its own: a reusable, tested tool.
   (`/Volumes/photos-new`, i.e. the whole volume, including non-Lightroom
   trees such as Movies, archives, scans-downloads, and post-processing
   directories), recording path, file name, directory, extension, and
-  SHA-256 hash for every file in the relevant extension set. The notebook's
+  SHA-256 hash for every file in the relevant extension set. Lightroom
+  internal stores (`*.lrdata`, `*.lrcat-data`) are preview/index data,
+  not photo content (owner clarification 2027-01-01): their contents
+  MUST NOT be indexed or hashed, and each store directory MUST be
+  recorded as one auditable `lightroom_internal` row. The notebook's
   excluded directories MUST NOT be applied as local scan filters; they are
   recorded only as flag columns on indexed rows (as with replication
   discard rules).
@@ -260,8 +268,10 @@ fixtures. Delivers value on its own: a reusable, tested tool.
 
 - **FileRecord**: one row per indexed file — path, file name, directory,
   extension, extension class, SHA-256, byte size, mtime, readability
-  status, excluded-directory match flag, source flag (`local` | `nas`).
-  Source: local scan or nas index.
+  status, excluded-directory match flag, Lightroom internal store flag
+  (`False` for real files; `True` only for the single row recorded per
+  pruned `*.lrdata`/`*.lrcat-data` directory), source flag
+  (`local` | `nas`). Source: local scan or nas index.
 - **LightroomImage**: one row per catalog image — catalog identifiers,
   root/folder/path-from-root joined to a full path, collection membership
   flag, pick flag, missing flag. Read-only from the catalog.

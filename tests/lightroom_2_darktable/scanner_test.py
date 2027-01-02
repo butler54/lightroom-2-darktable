@@ -140,3 +140,31 @@ def test_reconcile_categories_are_exclusive(tree) -> None:
     )
     assert counts["errors"] == 2
     assert counts["hashed"] == int(frame["sha256"].notna().sum())
+
+
+def test_scan_skips_lightroom_internal_stores(tree, tree_hashes) -> None:
+    """T051: .lrdata folders are Lightroom preview stores, not content —
+    files inside are never indexed; the store itself is recorded."""
+    store = tree / "catalog Smart Previews.lrdata" / "0" / "0000"
+    store.mkdir(parents=True)
+    preview = store / "PREVIEW.dng"
+    preview.write_text("fake preview dng")
+    try:
+        frame = scanner.scan_volume(tree)
+    finally:
+        preview.unlink()
+        store.rmdir()
+        (tree / "catalog Smart Previews.lrdata" / "0").rmdir()
+        (tree / "catalog Smart Previews.lrdata").rmdir()
+
+    paths = set(frame["path"])
+    assert str(preview) not in paths  # contents never indexed
+    store_root = tree / "catalog Smart Previews.lrdata"
+    assert str(store_root) in paths  # the store is auditable
+    row = scan(frame.to_dict("records"))[str(store_root)]
+    assert row["lightroom_internal"] is True
+    # every other row is flagged False
+    normal = scan(frame.to_dict("records"))[str(tree / "2020" / "img_a.jpg")]
+    assert normal["lightroom_internal"] is False
+    # real images are unaffected
+    assert normal["sha256"] == tree_hashes["2020/img_a.jpg"]
