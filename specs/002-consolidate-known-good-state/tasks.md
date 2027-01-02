@@ -121,11 +121,11 @@ ______________________________________________________________________
 
 ### Tests for User Story 4 (write first, verify they fail)
 
-- [ ] T026 [P] [US4] (execution: code) Tests for the audit report in `tests/lightroom_2_darktable/reporting_test.py`: per-rule counts and samples, disabled-rule listing, provenance (data-model.md ExclusionRule.id/source/enabled), and output under `reports/`.
+- [x] T026 [P] [US4] (execution: code) Tests for the audit report in `tests/lightroom_2_darktable/reporting_test.py`: per-rule counts and samples, disabled-rule listing, provenance (data-model.md ExclusionRule.id/source/enabled), and output under `reports/`.
 
 ### Implementation for User Story 4
 
-- [ ] T027 [US4] (execution: code) Implement the exclusion audit in `src/lightroom_2_darktable/reporting.py` and the `l2d exclusions audit` command in `src/lightroom_2_darktable/cli/__init__.py`; output `reports/exclusions-audit.md` with per-rule counts, samples, and provenance.
+- [x] T027 [US4] (execution: code) Implement the exclusion audit in `src/lightroom_2_darktable/reporting.py` and the `l2d exclusions audit` command in `src/lightroom_2_darktable/cli/__init__.py`; output `reports/exclusions-audit.md` with per-rule counts, samples, and provenance.
 - [ ] T028 [US4] (execution: local) Run the exclusion audit on the real local index, review each rule's effect with the owner (keep/retire), update `config/*.yaml` accordingly, and commit the resulting `reports/exclusions-audit.md` + config changes (FR-008, SC-005).
 
 **Checkpoint**: Every bucket-5 assignment cites an enabled rule id; the audit is committed.
@@ -136,7 +136,7 @@ ______________________________________________________________________
 
 **Purpose**: Compose the full report pack and validate end-to-end.
 
-- [ ] T029 [P] (execution: code) Extend `src/lightroom_2_darktable/reporting.py` with the combined bucket-matrix + per-directory report and the missing-primaries status page, writing `reports/bucket-matrix.md` and `reports/missing-primaries.md`; cover in `tests/lightroom_2_darktable/reporting_test.py`.
+- [x] T029 [P] (execution: code) Extend `src/lightroom_2_darktable/reporting.py` with the combined bucket-matrix + per-directory report and the missing-primaries status page, writing `reports/bucket-matrix.md` and `reports/missing-primaries.md`; cover in `tests/lightroom_2_darktable/reporting_test.py`.
 - [ ] T030 [P] (execution: code) Update `README.md` with the new commands (`content-hash`, `classify`, `bucket23`, `primaries`, `exclusions`) and the bucket model; verify `contracts/cli.md` matches the implemented flags.
 - [ ] T031 (execution: local) Run the full `specs/002-consolidate-known-good-state/quickstart.md` validation on real data
 - [ ] T032 (execution: local) Produce the system-setup analysis requested as part of the final outcome: inventory the actual environment (volumes, catalogs, mount roots, index locations, node Python versions, network reachability) into `reports/system-setup.md`, and reference it from `reports/index.md` so the bucket reports are readable in the context of the machines that produced them: tests, approval gate, classification, missing-primaries loop, and final report pack; verify SC-001..SC-010 and that no source file changed (SC-007), then commit the final `reports/` output.
