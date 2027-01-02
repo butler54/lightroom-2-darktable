@@ -98,6 +98,10 @@ REMOTE_SOURCES = ("nas", "donnager")
 # The photos-new population as named in bucket-8 absence evidence.
 SOURCE_LOCAL_DISPLAY = "photos-new"
 
+# Compatibility alias for callers that import the in-scope class universe
+# from classify; the canonical definition lives in constants.
+IN_SCOPE_CLASSES = constants.IN_SCOPE_CLASSES
+
 # Minimum FileRecord columns the classifier dereferences; wrong-shape
 # frames are a ValueError (exit 2 at the CLI boundary, matching
 # content_index.load_index).

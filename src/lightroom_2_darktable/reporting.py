@@ -127,15 +127,20 @@ def write_exclusions_audit(
 
     Args:
         rules: Loaded ExclusionRule records.
-        index: Local index frame (FileRecord shape); only in-scope
-            image/raw/movie rows (``extension_class``, FR-005) are
-            audited — metadata/other rows are never exclusion
-            candidates.
+        index: Local index frame (FileRecord shape) with both ``path``
+            and ``extension_class``; only in-scope image/raw/movie rows
+            (FR-005) are audited — metadata/other rows are never
+            exclusion candidates.
         destination: Report path (conventionally ``reports/``).
         provenance: Run provenance (e.g. :func:`run_provenance` output).
 
     Returns:
         Path of the written ``exclusions-audit.md``.
+
+    Raises:
+        ValueError: If ``index`` lacks ``path`` or ``extension_class``.
+            The latter is required so a path-only frame cannot silently
+            widen the audit beyond the FR-005 scope.
     """
     _require_columns(index, INDEX_PATH_COLUMNS, "local index frame")
     scoped = index[index["extension_class"].isin(constants.IN_SCOPE_CLASSES)]

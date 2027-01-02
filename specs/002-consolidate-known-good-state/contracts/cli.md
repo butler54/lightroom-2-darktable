@@ -128,7 +128,9 @@ l2d exclusions audit [--rules-dir PATH] [--index PATH]
   passed explicitly, in which case every `*.yaml` entry in it must be a
   rules file. Only in-scope image/raw/movie rows are audited (FR-005);
   metadata and other rows (e.g. `.DS_Store`) are never exclusion
-  candidates.
+  candidates. The report-writer API requires both the `path` and
+  `extension_class` columns: path-only frames are rejected rather than
+  audited without the FR-005 scope.
 
 ## Existing commands reused
 
