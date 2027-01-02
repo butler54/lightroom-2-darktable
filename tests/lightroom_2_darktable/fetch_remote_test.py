@@ -80,6 +80,9 @@ def test_fetch_remote_index_happy_path(
     # order: scp script, ssh run, scp csv back, ssh cleanup
     prefixes = [call[0] for call in calls]
     assert prefixes == ["scp", "ssh", "scp", "ssh"]
+    # issue #102: the scp source must resolve to the real script in the
+    # package layout (the old cli/remote/indexer.py path did not exist).
+    assert pathlib.Path(calls[0][2]).is_file()
     assert calls[1][2] == "python3"  # the indexer runs on the node itself
     assert calls[1][1] == "user@example"
 
@@ -215,6 +218,27 @@ def test_fetch_remote_index_manifest_error_count(
     assert manifest["error_count"] == 1
 
 
+def test_fetch_remote_index_missing_indexer_exits_2(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """Issue #102: a missing local indexer exits 2 before any SSH/SCP."""
+    fake_run, calls = fake_run_factory([(0, "")] * 4)
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    # point the package root at a scratch tree with no remote/ scripts
+    monkeypatch.setattr(cli, "_PACKAGE_ROOT", tmp_path)
+    result = runner.invoke(
+        cli.app,
+        ["fetch-remote-index", "--host", "user@example", "--output-dir", str(tmp_path)],
+    )
+    assert result.exit_code == 2
+    assert calls == []  # nothing is shipped
+    # the error names the expected path (rich may wrap it, so compare
+    # against the whitespace-stripped output)
+    collapsed = "".join(result.output.split())
+    assert "doesnotexist" in collapsed
+    assert (tmp_path / "remote" / "indexer.py").as_posix() in collapsed
+
+
 # --- l2d content-hash-remote (issue #89, FR-011) ---
 
 
@@ -235,16 +259,16 @@ def _compare_parquet(path: pathlib.Path, shas: list[str]) -> pathlib.Path:
 def test_content_hash_remote_happy_path(
     tmp_path: pathlib.Path, monkeypatch: Any
 ) -> None:
-    """Issue #89: scp x3 -> ssh (run) -> scp (back) -> ssh (cleanup), CSV to parquet."""
+    """Issue #89/#102: set up, scp x3, ssh run, scp back, clean up."""
     compare = _compare_parquet(tmp_path / "compare.parquet", ["aa" * 32])
 
     def on_call(index: int, args: list[str]) -> None:
-        # the fifth step (index 4) is the repatriating scp: materialize
+        # the sixth step (index 5) is the repatriating scp: materialize
         # the CSV at the local destination.
-        if index == 4:
+        if index == 5:
             pathlib.Path(args[3]).write_text(GOOD_HASH_CSV, encoding="utf-8")
 
-    fake_run, calls = fake_run_factory([(0, "")] * 6, on_call=on_call)
+    fake_run, calls = fake_run_factory([(0, "")] * 7, on_call=on_call)
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
     result = runner.invoke(
         cli.app,
@@ -262,23 +286,39 @@ def test_content_hash_remote_happy_path(
     )
     assert result.exit_code == 0, result.output
 
-    # order: scp hasher, scp parser, scp matched shas, ssh run, scp csv
-    # back, ssh cleanup — remote files are never read per file
+    # order: ssh mkdir, scp hasher, scp parser, scp matched shas, ssh
+    # run, scp csv back, ssh cleanup — remote files are never read per
+    # file. The per-run remote directory keeps the loader's required
+    # ``content_hasher.py``/``content_hash.py`` basenames isolated.
     prefixes = [call[0] for call in calls]
-    assert prefixes == ["scp", "scp", "scp", "ssh", "scp", "ssh"]
+    assert prefixes == ["ssh", "scp", "scp", "scp", "ssh", "scp", "ssh"]
+    assert calls[0][:3] == ["ssh", "user@example", "mkdir"]
+    remote_dir = calls[0][3]
+    assert remote_dir.startswith("/tmp/l2d-content-hash-")
+    assert calls[1][3] == f"user@example:{remote_dir}/content_hasher.py"
+    assert calls[2][3] == f"user@example:{remote_dir}/content_hash.py"
+    assert calls[3][3] == f"user@example:{remote_dir}/matched_shas.txt"
+    # issue #102: every shipped source must resolve to a real file in
+    # the package layout (the old cli/remote/... and cli/content_hash.py
+    # paths did not exist).
+    assert pathlib.Path(calls[1][2]).is_file()
+    assert pathlib.Path(calls[2][2]).is_file()
+    assert pathlib.Path(calls[3][2]).is_file()
     # the SAME stdlib-only parser used locally is shipped to the node
-    assert calls[1][2].endswith("content_hash.py")
+    assert calls[2][2].endswith("content_hash.py")
     # the matched-sha file shipped to the node carries the compare
     # index's digest (only the unmatched remainder is hashed there)
-    matched_text = pathlib.Path(calls[2][2]).read_text(encoding="utf-8")
+    matched_text = pathlib.Path(calls[3][2]).read_text(encoding="utf-8")
     assert "aa" * 32 in matched_text.split()
     # the hasher runs on the node itself, against the node's own index
-    assert calls[3][1] == "user@example"
-    assert calls[3][2] == "python3"
-    assert calls[3][4] == "/tmp/node-index.csv"
-    # cleanup removes every remote artifact
-    assert calls[5][2] == "rm"
-    assert len(calls[5]) == 7
+    assert calls[4][1] == "user@example"
+    assert calls[4][2] == "python3"
+    assert calls[4][3] == f"{remote_dir}/content_hasher.py"
+    assert calls[4][4] == "/tmp/node-index.csv"
+    assert calls[4][5] == f"{remote_dir}/matched_shas.txt"
+    assert calls[4][6] == f"{remote_dir}/content_hashes.csv"
+    # cleanup removes the whole per-run remote directory
+    assert calls[6][2:] == ["rm", "-r", remote_dir]
 
     # the repatriated CSV became a parquet table in the run dir
     runs = sorted((tmp_path / "runs").iterdir())
@@ -290,17 +330,50 @@ def test_content_hash_remote_happy_path(
     assert frame.iloc[0]["status"] == "computed"
 
 
+def test_content_hash_remote_missing_scripts_exit_2(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """Issue #102: missing local scripts exit 2 before any SSH/SCP."""
+    fake_run, calls = fake_run_factory([(0, "")] * 6)
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    # point the package root at a scratch tree with no remote/ scripts
+    monkeypatch.setattr(cli, "_PACKAGE_ROOT", tmp_path)
+    compare = _compare_parquet(tmp_path / "compare.parquet", [])
+    result = runner.invoke(
+        cli.app,
+        [
+            "content-hash-remote",
+            "--host",
+            "user@example",
+            "--remote-index",
+            "/tmp/node-index.csv",
+            "--compare-index",
+            str(compare),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2
+    assert calls == []  # nothing is shipped
+    assert not (tmp_path / "runs").exists()  # no run-dir side effect
+    # the error names the expected path (rich may wrap it, so compare
+    # against the whitespace-stripped output)
+    collapsed = "".join(result.output.split())
+    assert "doesnotexist" in collapsed
+    assert (tmp_path / "remote" / "content_hasher.py").as_posix() in collapsed
+
+
 def test_content_hash_remote_hash_errors_exit_3(
     tmp_path: pathlib.Path, monkeypatch: Any
 ) -> None:
     """Issue #89: remote exit 3 (hash-error rows) still repatriates and exits 3."""
 
     def on_call(index: int, args: list[str]) -> None:
-        if index == 4:
+        if index == 5:
             pathlib.Path(args[3]).write_text(HASH_ERROR_CSV, encoding="utf-8")
 
     fake_run, _calls = fake_run_factory(
-        [(0, "")] * 3
+        [(0, "")] * 4
         + [
             (3, "l2d-content-hasher: hash error for /mnt/photos/broken.jpg\n"),
             (0, ""),
@@ -408,10 +481,10 @@ def test_content_hash_remote_corrupt_repatriated_csv_exits_2(
     """Issue #89: a wrong-shape repatriated CSV exits 2, not a pandas traceback."""
 
     def on_call(index: int, args: list[str]) -> None:
-        if index == 4:
+        if index == 5:
             pathlib.Path(args[3]).write_text("foo,bar\n1,2\n", encoding="utf-8")
 
-    fake_run, _calls = fake_run_factory([(0, "")] * 6, on_call=on_call)
+    fake_run, _calls = fake_run_factory([(0, "")] * 7, on_call=on_call)
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
     compare = _compare_parquet(tmp_path / "compare.parquet", [])
     result = runner.invoke(
