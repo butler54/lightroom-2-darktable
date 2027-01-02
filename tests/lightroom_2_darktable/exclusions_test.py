@@ -4,11 +4,14 @@
 """Tests for the declarative exclusion-rule config (tasks.md T006/T009/T020).
 
 Covers the ExclusionRule loader/validator, application semantics (rule id
-recorded per exclusion, disabled rules reported but never applied),
-malformed-config errors that name file/rule/field, and the production
-``config/`` files' schema + provenance (research R9 taxonomy values, the
-notebook's excluded directories, display-hint mappings). All data is
-fixture/synthetic: no /Volumes/photos-new or remote access (issue #56).
+recorded per exclusion with first-match-wins attribution, disabled rules
+reported but never applied), malformed-config errors that name
+file/rule/field, loader strict validation (schema ``version``, unknown
+taxonomy keys, disjoint extension classes, required ``out_of_scope``),
+and the production ``config/`` files' schema + provenance (research R9
+taxonomy values, the notebook's excluded directories, display-hint
+mappings). All data is fixture/synthetic: no /Volumes/photos-new or
+remote access (issue #56).
 """
 
 from __future__ import annotations
@@ -55,6 +58,47 @@ SYNTHETIC_PATHS = (
     "/mnt/photos/2020/arch.zip",
     "/mnt/photos/2020/pano.pano",
 )
+
+# Two enabled rules that both match /mnt/photos/bron-old/archive.zip;
+# used (in both file orders) to prove the first listed rule decides.
+OVERLAP_RULE_BLOCKS = {
+    "prefix-rule": """\
+  - id: prefix-rule
+    source: fixture (matches by path prefix)
+    matcher:
+      path_prefixes: [/mnt/photos/bron-old]
+    enabled: true
+""",
+    "extension-rule": """\
+  - id: extension-rule
+    source: fixture (matches by extension)
+    matcher:
+      extensions: [zip]
+    enabled: true
+""",
+}
+
+VALID_TAXONOMY = """\
+version: 1
+provenance:
+  research: tests/lightroom_2_darktable/exclusions_test.py (fixture)
+extension_classes:
+  image: [jpg]
+  raw: [arw]
+  movie: [mp4]
+  metadata: [xmp]
+out_of_scope: [zip]
+lightroom_internal:
+  store_suffixes: [.lrdata]
+"""
+
+VALID_PATH_MAPPINGS = """\
+version: 1
+provenance:
+  notebook: tests/lightroom_2_darktable/exclusions_test.py (fixture)
+mappings:
+  /mnt/photos: /Volumes/photos-new
+"""
 
 
 @pytest.fixture
@@ -110,6 +154,39 @@ def test_prefix_match_does_not_hit_similar_names(rules_dir: pathlib.Path) -> Non
     rules = exclusions.load_rules(rules_dir)
     applied = exclusions.apply_rules(rules, ["/mnt/photos/bron-oldish/img.jpg"])
     assert applied == []
+
+
+@pytest.mark.parametrize(
+    ("first_id", "second_id"),
+    [
+        ("prefix-rule", "extension-rule"),
+        ("extension-rule", "prefix-rule"),
+    ],
+)
+def test_apply_rules_first_match_wins(
+    tmp_path: pathlib.Path, first_id: str, second_id: str
+) -> None:
+    """A path matching two enabled rules is decided once, by the first rule.
+
+    The deciding ``rule_id`` is the audit trail's primary key, so the
+    file-order-first rule must win in both orderings, and the doubly-matched
+    path must yield exactly one Exclusion (no duplicate rows).
+    """
+    (tmp_path / "rules.yaml").write_text(
+        "version: 1\n"
+        "provenance:\n"
+        "  notebook: fixture\n"
+        "rules:\n" + OVERLAP_RULE_BLOCKS[first_id] + OVERLAP_RULE_BLOCKS[second_id],
+        encoding="utf-8",
+    )
+    rules = exclusions.load_rules(tmp_path)
+
+    applied = exclusions.apply_rules(rules, ["/mnt/photos/bron-old/archive.zip"])
+
+    assert len(applied) == 1
+    assert applied[0] == exclusions.Exclusion(
+        path="/mnt/photos/bron-old/archive.zip", rule_id=first_id
+    )
 
 
 def test_disabled_rules_reported_but_not_applied(rules_dir: pathlib.Path) -> None:
@@ -427,3 +504,153 @@ def test_malformed_taxonomy_and_mappings_error(tmp_path: pathlib.Path) -> None:
     )
     with pytest.raises(exclusions.ExclusionConfigError, match="mappings"):
         exclusions.load_path_mappings(tmp_path / "mappings.yaml")
+
+
+# --- Loader strict validation (issue #69) ---
+
+
+CLASS_PAIRS = [
+    ("image", "raw"),
+    ("image", "movie"),
+    ("image", "metadata"),
+    ("raw", "movie"),
+    ("raw", "metadata"),
+    ("movie", "metadata"),
+]
+
+
+@pytest.mark.parametrize(("first", "second"), CLASS_PAIRS)
+def test_taxonomy_extension_in_two_classes_rejected(
+    tmp_path: pathlib.Path, first: str, second: str
+) -> None:
+    """An extension in two classes fails loudly, naming it and both classes."""
+    text = VALID_TAXONOMY.replace(f"  {first}: [", f"  {first}: [dupe, ")
+    text = text.replace(f"  {second}: [", f"  {second}: [dupe, ")
+    file = tmp_path / "taxonomy.yaml"
+    file.write_text(text, encoding="utf-8")
+
+    with pytest.raises(exclusions.ExclusionConfigError) as excinfo:
+        exclusions.load_taxonomy(file)
+
+    message = str(excinfo.value)
+    assert "taxonomy.yaml" in message
+    assert "dupe" in message
+    assert f"extension_classes.{first}" in message
+    assert f"extension_classes.{second}" in message
+
+
+def test_taxonomy_unknown_class_rejected(tmp_path: pathlib.Path) -> None:
+    text = VALID_TAXONOMY.replace(
+        "out_of_scope: [zip]", "  document: [pdf]\nout_of_scope: [zip]"
+    )
+    file = tmp_path / "taxonomy.yaml"
+    file.write_text(text, encoding="utf-8")
+
+    with pytest.raises(exclusions.ExclusionConfigError) as excinfo:
+        exclusions.load_taxonomy(file)
+
+    message = str(excinfo.value)
+    assert "taxonomy.yaml" in message
+    assert "document" in message
+
+
+def test_taxonomy_unknown_top_level_key_rejected(tmp_path: pathlib.Path) -> None:
+    text = VALID_TAXONOMY.replace(
+        "out_of_scope: [zip]", "unknown_key: true\nout_of_scope: [zip]"
+    )
+    file = tmp_path / "taxonomy.yaml"
+    file.write_text(text, encoding="utf-8")
+
+    with pytest.raises(exclusions.ExclusionConfigError) as excinfo:
+        exclusions.load_taxonomy(file)
+
+    message = str(excinfo.value)
+    assert "taxonomy.yaml" in message
+    assert "unknown_key" in message
+
+
+def test_taxonomy_missing_out_of_scope_rejected(tmp_path: pathlib.Path) -> None:
+    text = VALID_TAXONOMY.replace("out_of_scope: [zip]\n", "")
+    file = tmp_path / "taxonomy.yaml"
+    file.write_text(text, encoding="utf-8")
+
+    with pytest.raises(exclusions.ExclusionConfigError) as excinfo:
+        exclusions.load_taxonomy(file)
+
+    message = str(excinfo.value)
+    assert "taxonomy.yaml" in message
+    assert "out_of_scope" in message
+
+
+def test_taxonomy_empty_out_of_scope_is_explicit_and_ok(tmp_path: pathlib.Path) -> None:
+    text = VALID_TAXONOMY.replace("out_of_scope: [zip]", "out_of_scope: []")
+    file = tmp_path / "taxonomy.yaml"
+    file.write_text(text, encoding="utf-8")
+
+    taxonomy = exclusions.load_taxonomy(file)
+
+    assert taxonomy.out_of_scope == frozenset()
+
+
+BAD_VERSIONS = ["2", "'1'", "null"]
+
+
+@pytest.mark.parametrize("bad_version", BAD_VERSIONS)
+def test_taxonomy_unsupported_version_rejected(
+    tmp_path: pathlib.Path, bad_version: str
+) -> None:
+    file = tmp_path / "taxonomy.yaml"
+    file.write_text(
+        VALID_TAXONOMY.replace("version: 1", f"version: {bad_version}"),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(exclusions.ExclusionConfigError) as excinfo:
+        exclusions.load_taxonomy(file)
+
+    message = str(excinfo.value)
+    assert "taxonomy.yaml" in message
+    assert "version" in message
+
+
+def test_rules_unsupported_version_rejected(tmp_path: pathlib.Path) -> None:
+    file = tmp_path / "rules.yaml"
+    file.write_text(FIXTURE_RULES.replace("version: 1", "version: 2"), encoding="utf-8")
+
+    with pytest.raises(exclusions.ExclusionConfigError) as excinfo:
+        exclusions.load_rules(file)
+
+    message = str(excinfo.value)
+    assert "rules.yaml" in message
+    assert "version" in message
+
+
+def test_path_mappings_unsupported_version_rejected(tmp_path: pathlib.Path) -> None:
+    file = tmp_path / "mappings.yaml"
+    file.write_text(
+        VALID_PATH_MAPPINGS.replace("version: 1", "version: 2"), encoding="utf-8"
+    )
+
+    with pytest.raises(exclusions.ExclusionConfigError) as excinfo:
+        exclusions.load_path_mappings(file)
+
+    message = str(excinfo.value)
+    assert "mappings.yaml" in message
+    assert "version" in message
+
+
+def test_missing_version_key_is_allowed(tmp_path: pathlib.Path) -> None:
+    """Only a wrong version is rejected; the key itself is optional."""
+    taxonomy_file = tmp_path / "taxonomy.yaml"
+    taxonomy_file.write_text(
+        VALID_TAXONOMY.replace("version: 1\n", ""), encoding="utf-8"
+    )
+    taxonomy = exclusions.load_taxonomy(taxonomy_file)
+    assert taxonomy.out_of_scope == frozenset({"zip"})
+
+    mappings_file = tmp_path / "mappings.yaml"
+    mappings_file.write_text(
+        VALID_PATH_MAPPINGS.replace("version: 1\n", ""), encoding="utf-8"
+    )
+    mappings = exclusions.load_path_mappings(mappings_file)
+    assert mappings.mappings == {"/mnt/photos": "/Volumes/photos-new"}
