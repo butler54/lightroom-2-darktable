@@ -168,6 +168,87 @@ def test_prefix_match_does_not_hit_similar_names(rules_dir: pathlib.Path) -> Non
     assert applied == []
 
 
+def test_glob_matcher_targets_extension_within_directory(
+    tmp_path: pathlib.Path,
+) -> None:
+    """path_globs match the full path with fnmatchcase semantics (issue #94).
+
+    A glob-only matcher can target one file group inside a directory:
+    the mohonk ``*.HEIC`` originals match while the ``.jpg`` exports in
+    the same directory do not. fnmatchcase is case-sensitive, so a
+    lowercased ``.heic`` suffix does not match either.
+    """
+    glob_rules = """\
+version: 1
+provenance:
+  notebook: tests/lightroom_2_darktable/exclusions_test.py (fixture)
+rules:
+  - id: mohonk-heic-originals
+    source: owner adjudication (fixture)
+    matcher:
+      path_globs:
+        - /photos/mohonk/*.HEIC
+    enabled: true
+"""
+    rules_file = tmp_path / "glob-rules.yaml"
+    rules_file.write_text(glob_rules, encoding="utf-8")
+
+    rules = exclusions.load_rules(rules_file)
+    rule = rules[0]
+    assert rule.matcher.path_globs == ("/photos/mohonk/*.HEIC",)
+    assert rule.matcher.path_prefixes == ()
+    assert rule.matcher.extensions == frozenset()
+
+    applied = exclusions.apply_rules(
+        rules,
+        [
+            "/photos/mohonk/IMG_0001.HEIC",
+            "/photos/mohonk/IMG_0001.jpg",
+            "/photos/mohonk/IMG_0001.heic",
+            "/photos/elsewhere/IMG_0001.HEIC",
+        ],
+    )
+    excluded = [exclusion.path for exclusion in applied]
+    assert excluded == ["/photos/mohonk/IMG_0001.HEIC"]
+    assert applied[0].rule_id == "mohonk-heic-originals"
+
+
+def test_matcher_or_semantics_includes_globs(tmp_path: pathlib.Path) -> None:
+    """A matcher matches when ANY prefix OR glob OR extension matches."""
+    glob_rules = """\
+version: 1
+provenance:
+  notebook: tests/lightroom_2_darktable/exclusions_test.py (fixture)
+rules:
+  - id: mixed-matcher
+    source: fixture
+    matcher:
+      path_prefixes: [/mnt/photos/other]
+      path_globs: ["/mnt/photos/storm-king/*.dng"]
+      extensions: [zip]
+    enabled: true
+"""
+    rules_file = tmp_path / "glob-rules.yaml"
+    rules_file.write_text(glob_rules, encoding="utf-8")
+
+    rules = exclusions.load_rules(rules_file)
+    applied = exclusions.apply_rules(
+        rules,
+        [
+            "/mnt/photos/other/export.jpg",  # prefix matches
+            "/mnt/photos/storm-king/dsc_0001.dng",  # glob matches
+            "/mnt/photos/2020/arch.zip",  # extension matches
+            "/mnt/photos/storm-king/export.jpg",  # nothing matches
+        ],
+    )
+    assert {exclusion.path for exclusion in applied} == {
+        "/mnt/photos/other/export.jpg",
+        "/mnt/photos/storm-king/dsc_0001.dng",
+        "/mnt/photos/2020/arch.zip",
+    }
+    assert all(exclusion.rule_id == "mixed-matcher" for exclusion in applied)
+
+
 
 def test_apply_rules_translates_path_spaces(rules_dir: pathlib.Path) -> None:
     """Rules match paths recorded in any known path space (issue #68).
@@ -330,6 +411,26 @@ rules:
       path_prefixes: ["/mnt/photos", 42]
     enabled: true
 """,
+    "matcher-globs-not-list": """
+provenance:
+  notebook: fixture
+rules:
+  - id: rule-a
+    source: notebook
+    matcher:
+      path_globs: "*.zip"
+    enabled: true
+""",
+    "matcher-glob-not-string": """
+provenance:
+  notebook: fixture
+rules:
+  - id: rule-a
+    source: notebook
+    matcher:
+      path_globs: ["*.zip", 42]
+    enabled: true
+""",
     "enabled-not-bool": """
 provenance:
   notebook: fixture
@@ -383,6 +484,8 @@ def test_malformed_config_raises_clear_error(
         "matcher-unknown-key": "globs",
         "matcher-prefixes-not-list": "path_prefixes",
         "matcher-prefix-not-string": "path_prefixes",
+        "matcher-globs-not-list": "path_globs",
+        "matcher-glob-not-string": "path_globs",
         "enabled-not-bool": "enabled",
         "rule-not-mapping": "rule",
         "missing-rules-key": "rules",

@@ -41,22 +41,22 @@ As in feature 001: `id_local`, `full_path`, `pick`, `in_collection`,
 
 ### ExclusionRule (declarative, config/\*.yaml)
 
-| Field     | Type   | Notes                                            |
-| --------- | ------ | ------------------------------------------------ |
-| `id`      | string | stable id, e.g. `excluded-dirs`, `pick-negative` |
-| `source`  | string | provenance: notebook path + cell                 |
-| `matcher` | object | path prefix list / extension set                 |
-| `enabled` | bool   | disabled rules are reported but not applied      |
+| Field     | Type   | Notes                                                         |
+| --------- | ------ | ------------------------------------------------------------- |
+| `id`      | string | stable id, e.g. `excluded-dirs`, `pick-negative`              |
+| `source`  | string | provenance: notebook path + cell                              |
+| `matcher` | object | path prefix list / glob list / extension set (any match wins) |
+| `enabled` | bool   | disabled rules are reported but not applied                   |
 
 ### Bucket23Rule (owner-approved, config/)
 
-| Field          | Type                                     | Notes                                                               |
-| -------------- | ---------------------------------------- | ------------------------------------------------------------------- |
-| `version`      | int                                      | bumped on every rule change                                         |
-| `approved_by`  | string \| null                           | null until the owner approves the proposal                          |
-| `export_rules` | list                                     | path/extension matchers for bucket 2 (correctly on disk, not in LR) |
-| `import_rules` | list                                     | path/extension matchers for bucket 3 (needs import)                 |
-| `default`      | enum `bucket2` \| `bucket3` \| `unknown` | where unmatched on-disk non-catalog files fall (owner decides)      |
+| Field          | Type                                     | Notes                                                                    |
+| -------------- | ---------------------------------------- | ------------------------------------------------------------------------ |
+| `version`      | int                                      | bumped on every rule change                                              |
+| `approved_by`  | string \| null                           | null until the owner approves the proposal                               |
+| `export_rules` | list                                     | path/glob/extension matchers for bucket 2 (correctly on disk, not in LR) |
+| `import_rules` | list                                     | path/glob/extension matchers for bucket 3 (needs import)                 |
+| `default`      | enum `bucket2` \| `bucket3` \| `unknown` | where unmatched on-disk non-catalog files fall (owner decides)           |
 
 No file is bucketed 2 or 3 while `approved_by` is null (FR-004).
 

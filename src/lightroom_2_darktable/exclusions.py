@@ -24,6 +24,7 @@ until the real root is recorded.
 from __future__ import annotations
 
 import dataclasses
+import fnmatch
 import pathlib
 import typing
 
@@ -32,7 +33,7 @@ import yaml
 from lightroom_2_darktable import constants
 
 RULES_KEY = "rules"
-MATCHER_KEYS = frozenset({"path_prefixes", "extensions"})
+MATCHER_KEYS = frozenset({"path_prefixes", "path_globs", "extensions"})
 TAXONOMY_CLASSES = ("image", "raw", "movie", "metadata")
 # every key a taxonomy.yaml document may carry (spec US4: data files,
 # so unknown keys mean a typo or a schema drift, not forward compat)
@@ -58,14 +59,18 @@ class ExclusionConfigError(ValueError):
 
 @dataclasses.dataclass(frozen=True)
 class Matcher:
-    """Rule matcher: path prefixes and/or an extension set.
+    """Rule matcher: path prefixes, path globs, and/or an extension set.
 
     Prefixes are normalized to directory form (trailing slash) so
     ``/mnt/photos/bron-old`` never matches ``/mnt/photos/bron-oldish``.
+    Globs match the full path with :func:`fnmatch.fnmatchcase` semantics
+    (case-sensitive, no normalization), so a directory plus an extension
+    can be targeted together (e.g. ``/photos/mohonk/*.HEIC``).
     Extensions are matched lowercased against the path suffix.
     """
 
     path_prefixes: tuple[str, ...] = ()
+    path_globs: tuple[str, ...] = ()
     extensions: frozenset[str] = frozenset()
 
     def matches(self, path: str) -> bool:
@@ -75,11 +80,14 @@ class Matcher:
             path: Path as seen at the source node.
 
         Returns:
-            True when a prefix matches or the (lowercased) extension is
-            in the extension set.
+            True when a prefix matches, a glob matches, or the
+            (lowercased) extension is in the extension set.
         """
         for prefix in self.path_prefixes:
             if path.startswith(prefix):
+                return True
+        for glob in self.path_globs:
+            if fnmatch.fnmatchcase(path, glob):
                 return True
         extension = pathlib.PurePosixPath(path).suffix.lstrip(".").lower()
         return extension in self.extensions
@@ -638,12 +646,17 @@ def _parse_matcher(file: pathlib.Path, where: str, raw: object) -> Matcher:
     prefixes = _string_list(
         file, where, "matcher.path_prefixes", raw.get("path_prefixes")
     )
+    globs = _string_list(file, where, "matcher.path_globs", raw.get("path_globs"))
     extensions = _string_list(file, where, "matcher.extensions", raw.get("extensions"))
-    if not prefixes and not extensions:
-        msg = f"{file}: {where}: matcher needs at least one path prefix or extension"
+    if not prefixes and not globs and not extensions:
+        msg = (
+            f"{file}: {where}: matcher needs at least one path prefix, "
+            "path glob, or extension"
+        )
         raise ExclusionConfigError(msg)
     return Matcher(
         path_prefixes=tuple(_normalize_prefix(prefix) for prefix in prefixes),
+        path_globs=tuple(globs),
         extensions=frozenset(extension.lower().lstrip(".") for extension in extensions),
     )
 

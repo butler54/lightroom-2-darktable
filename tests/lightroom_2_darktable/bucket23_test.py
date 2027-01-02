@@ -269,6 +269,70 @@ def test_default_unknown_leaves_unmatched_unclassified(
     assert _by_path(result) == {"/mnt/photos/2020/keep.jpg": (None, "default")}
 
 
+GLOB_SPLIT_RULES = """\
+version: 1
+approved_by: chris@thebutlers.me
+provenance:
+  notebook: tests/lightroom_2_darktable/bucket23_test.py (fixture)
+  research: specs/002-consolidate-known-good-state/research.md (R8)
+export_rules:
+  - id: mohonk-jpg-exports
+    matcher:
+      path_globs:
+        - /mnt/photos/mohonk/*.jpg
+  - id: storm-king-jpg-exports
+    matcher:
+      path_globs:
+        - /mnt/photos/storm-king/*.jpg
+import_rules:
+  - id: mohonk-heic-originals
+    matcher:
+      path_globs:
+        - /mnt/photos/mohonk/*.HEIC
+  - id: storm-king-dng-originals
+    matcher:
+      path_globs:
+        - /mnt/photos/storm-king/*.dng
+default: unknown
+"""
+
+GLOB_SPLIT_PATHS = (
+    "/mnt/photos/mohonk/IMG_0001.HEIC",
+    "/mnt/photos/mohonk/IMG_0001.jpg",
+    "/mnt/photos/storm-king/dsc_0001.dng",
+    "/mnt/photos/storm-king/dsc_0001.jpg",
+)
+
+
+def test_glob_rules_split_originals_from_exports(tmp_path: pathlib.Path) -> None:
+    """path_globs express the owner's mohonk/storm-king split (issue #94).
+
+    One directory holds both originals and exports; glob rules assign
+    the ``.HEIC``/``.dng`` originals to bucket 3 while the ``.jpg``
+    exports in the same directories land in bucket 2 — no code tables.
+    """
+    rule = _load(tmp_path, GLOB_SPLIT_RULES, name="glob-split.yaml")
+
+    assert [entry.matcher.path_globs for entry in rule.export_rules] == [
+        ("/mnt/photos/mohonk/*.jpg",),
+        ("/mnt/photos/storm-king/*.jpg",),
+    ]
+    assert [entry.matcher.path_globs for entry in rule.import_rules] == [
+        ("/mnt/photos/mohonk/*.HEIC",),
+        ("/mnt/photos/storm-king/*.dng",),
+    ]
+
+    result = bucket23.apply_rule(rule, GLOB_SPLIT_PATHS)
+
+    assert result.blocked is False
+    assert _by_path(result) == {
+        "/mnt/photos/mohonk/IMG_0001.HEIC": (3, "mohonk-heic-originals"),
+        "/mnt/photos/mohonk/IMG_0001.jpg": (2, "mohonk-jpg-exports"),
+        "/mnt/photos/storm-king/dsc_0001.dng": (3, "storm-king-dng-originals"),
+        "/mnt/photos/storm-king/dsc_0001.jpg": (2, "storm-king-jpg-exports"),
+    }
+
+
 def test_application_is_deterministic(
     approved_rule: bucket23.Bucket23Rule,
 ) -> None:
@@ -415,6 +479,12 @@ def _mutate_matcher_prefix_not_string(document: dict[str, typing.Any]) -> None:
     ]
 
 
+def _mutate_matcher_glob_not_string(document: dict[str, typing.Any]) -> None:
+    document["export_rules"] = [
+        {"id": "export-a", "matcher": {"path_globs": ["*.tif", 42]}}
+    ]
+
+
 def _mutate_missing_provenance(document: dict[str, typing.Any]) -> None:
     del document["provenance"]
 
@@ -441,6 +511,7 @@ MALFORMED_CASES: dict[
     "matcher-empty": (_mutate_matcher_empty, "matcher"),
     "matcher-unknown-key": (_mutate_matcher_unknown_key, "globs"),
     "matcher-prefix-not-string": (_mutate_matcher_prefix_not_string, "path_prefixes"),
+    "matcher-glob-not-string": (_mutate_matcher_glob_not_string, "path_globs"),
     "missing-provenance": (_mutate_missing_provenance, "provenance"),
 }
 
