@@ -47,15 +47,16 @@ l2d classify [--catalog-path PATH] [--index PATH] [--nas-index PATH]
 ```
 
 - Inputs: consolidated catalog, local index, nas index, optional
-  donnager index, `config/*.yaml` exclusion rules, and the
-  owner-approved `config/bucket23.yaml`.
-- **Fails closed**: if `bucket23.yaml` has `approved_by: null`, no
-  bucket 2/3 assignments are made and files requiring the rule remain
-  unclassified rather than misassigned (FR-004). `config/` rule
-  provenance is echoed into the run.
+  donnager index, `config/*.yaml` exclusion rules (default `config/`),
+  and the owner-approved `config/bucket23.yaml` (default
+  `--bucket23 config/bucket23.yaml`).
+- **Fails closed (exit 2)**: a missing or draft (`approved_by: null`)
+  bucket-2/3 rule blocks classification before any assignment — files
+  requiring the rule stay unclassified rather than misassigned
+  (FR-004). `config/` rule provenance is echoed into the run.
 - Produces `buckets.parquet` (one row per known file with `bucket`,
-  `rule_id`, `evidence`) and the bucket matrix markdown under
-  `reports/`.
+  `rule_id`, `evidence`) plus the bucket matrix markdown under
+  `reports/bucket-matrix.md`.
 - Bucket 8 (known missing everywhere) is terminal and reported;
   bucket 7 must be empty for the completion signal.
 
@@ -65,14 +66,20 @@ Derive and approve the bucket-2/3 rule (US2 flow).
 
 ```text
 l2d bucket23 propose [--root PATH] [--write PATH]
-l2d bucket23 approve --file PATH
+l2d bucket23 approve --file PATH [--by NAME]
 ```
 
-- `propose` inventories on-disk trees and writes a **draft** rule file
-  with `approved_by: null` plus a distribution report of what each
-  proposed matcher covers. Nothing is classified with it yet.
-- `approve` stamps `approved_by`/`version` after the owner reviews the
-  proposal; only then does `l2d classify` use it.
+- `propose` inventories the on-disk trees and writes a **draft** rule
+  file (`--write`, default `config/bucket23.yaml`) with
+  `approved_by: null` plus a distribution report of what each proposed
+  matcher covers (written next to the draft as
+  `<stem>-distribution.md`). It never overwrites an already-approved
+  rule (exit 2). Nothing is classified with it yet.
+- `approve` stamps `approved_by` (`--by`, defaulting to the repo's git
+  `user.email`) and bumps `version` after the owner reviews the
+  proposal (validate_edit enforces version-bump-on-edit); it refuses
+  (exit 2) an already-approved rule. Only then does `l2d classify` use
+  the rule.
 
 ## `l2d primaries`
 
@@ -83,18 +90,24 @@ catalog-missing entries.
 l2d primaries [--catalog-path PATH] [--index PATH]
               [--nas-index PATH] [--donnager-index PATH]
               [--state PATH] [--output-dir PATH]
-l2d primaries --confirm GROUP [--copy] [--reject GROUP]
-l2d primaries --unresolved GROUP
+l2d primaries --confirm GROUP [--copy] [--reject GROUP] [--unresolved GROUP]
+              [--state PATH]
 ```
 
 - Generates `primary_candidates.parquet`: candidate groups by
   filename + directory + EXIF capture date, each with a
   `representative_path` for visual comparison and a `state`
-  (`proposed`).
-- `--confirm GROUP` records the owner's decision; with `--copy` it
-  copies (never moves) the accepted candidate to the exact catalog
-  path; `--unresolved` records the terminal bucket-8 decision. `--reject`
-  removes the group from consideration without copying.
+  (`proposed`). With `--state PATH` the table is also pinned there.
+- Decision flags record the owner's decisions against the candidate
+  parquet (`--state`, defaulting to the latest run's
+  `primary_candidates.parquet`); GROUP is the group's exact
+  `catalog_full_path`. `--confirm GROUP` records the confirmation;
+  with `--copy` it copies (never moves) the accepted candidate to the
+  exact catalog path — `--copy` without `--confirm` exits 2;
+  `--reject GROUP` removes the group from consideration without
+  copying; `--unresolved GROUP` records the terminal bucket-8
+  decision. Decisions only start from `proposed` (invalid transitions
+  exit 2).
 - Interactive review (which groups to confirm/reject) is owner-driven;
   the CLI only records decisions.
 
@@ -107,7 +120,8 @@ l2d exclusions audit [--rules-dir PATH] [--index PATH]
 ```
 
 - Reports per-rule affected counts and samples across the local index
-  (the rules are hard first-pass exclusions for classification).
+  (the rules are hard first-pass exclusions for classification) into
+  `reports/exclusions-audit.md`.
 
 ## Existing commands reused
 
