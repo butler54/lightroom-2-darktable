@@ -22,6 +22,14 @@ GOOD_CSV = (
     "3,/mnt/photos/a.jpg,jpg,a.jpg,/mnt/photos,aa\n"
 )
 
+GOOD_HASH_CSV = "path,content_hash,status\n/mnt/photos/a.jpg,cafe,computed\n"
+
+HASH_ERROR_CSV = (
+    "path,content_hash,status\n"
+    "/mnt/photos/a.jpg,cafe,computed\n"
+    "/mnt/photos/broken.jpg,,error\n"
+)
+
 
 def fake_run_factory(
     scripts: list[tuple[int, str]],
@@ -205,3 +213,220 @@ def test_fetch_remote_index_manifest_error_count(
     runs = sorted((tmp_path / "runs").iterdir())
     manifest = json.loads((runs[-1] / "manifest.json").read_text())
     assert manifest["error_count"] == 1
+
+
+# --- l2d content-hash-remote (issue #89, FR-011) ---
+
+
+def _compare_parquet(path: pathlib.Path, shas: list[str]) -> pathlib.Path:
+    """Write a compare-index parquet holding matched sha256 digests.
+
+    Args:
+        path: Destination parquet path.
+        shas: Matched SHA-256 digests.
+
+    Returns:
+        The written path.
+    """
+    pd.DataFrame({"sha256": shas}).to_parquet(path)
+    return path
+
+
+def test_content_hash_remote_happy_path(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """Issue #89: scp x3 -> ssh (run) -> scp (back) -> ssh (cleanup), CSV to parquet."""
+    compare = _compare_parquet(tmp_path / "compare.parquet", ["aa" * 32])
+
+    def on_call(index: int, args: list[str]) -> None:
+        # the fifth step (index 4) is the repatriating scp: materialize
+        # the CSV at the local destination.
+        if index == 4:
+            pathlib.Path(args[3]).write_text(GOOD_HASH_CSV, encoding="utf-8")
+
+    fake_run, calls = fake_run_factory([(0, "")] * 6, on_call=on_call)
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    result = runner.invoke(
+        cli.app,
+        [
+            "content-hash-remote",
+            "--host",
+            "user@example",
+            "--remote-index",
+            "/tmp/node-index.csv",
+            "--compare-index",
+            str(compare),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+
+    # order: scp hasher, scp parser, scp matched shas, ssh run, scp csv
+    # back, ssh cleanup — remote files are never read per file
+    prefixes = [call[0] for call in calls]
+    assert prefixes == ["scp", "scp", "scp", "ssh", "scp", "ssh"]
+    # the SAME stdlib-only parser used locally is shipped to the node
+    assert calls[1][2].endswith("content_hash.py")
+    # the matched-sha file shipped to the node carries the compare
+    # index's digest (only the unmatched remainder is hashed there)
+    matched_text = pathlib.Path(calls[2][2]).read_text(encoding="utf-8")
+    assert "aa" * 32 in matched_text.split()
+    # the hasher runs on the node itself, against the node's own index
+    assert calls[3][1] == "user@example"
+    assert calls[3][2] == "python3"
+    assert calls[3][4] == "/tmp/node-index.csv"
+    # cleanup removes every remote artifact
+    assert calls[5][2] == "rm"
+    assert len(calls[5]) == 7
+
+    # the repatriated CSV became a parquet table in the run dir
+    runs = sorted((tmp_path / "runs").iterdir())
+    table = runs[-1] / "remote_content_hash.parquet"
+    assert table.exists()
+    frame = pd.read_parquet(table)
+    assert len(frame) == 1
+    assert frame.iloc[0]["content_hash"] == "cafe"
+    assert frame.iloc[0]["status"] == "computed"
+
+
+def test_content_hash_remote_hash_errors_exit_3(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """Issue #89: remote exit 3 (hash-error rows) still repatriates and exits 3."""
+
+    def on_call(index: int, args: list[str]) -> None:
+        if index == 4:
+            pathlib.Path(args[3]).write_text(HASH_ERROR_CSV, encoding="utf-8")
+
+    fake_run, _calls = fake_run_factory(
+        [(0, "")] * 3
+        + [
+            (3, "l2d-content-hasher: hash error for /mnt/photos/broken.jpg\n"),
+            (0, ""),
+            (0, ""),
+        ],
+        on_call=on_call,
+    )
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    compare = _compare_parquet(tmp_path / "compare.parquet", [])
+    result = runner.invoke(
+        cli.app,
+        [
+            "content-hash-remote",
+            "--host",
+            "user@example",
+            "--remote-index",
+            "/tmp/node-index.csv",
+            "--compare-index",
+            str(compare),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 3
+    runs = sorted((tmp_path / "runs").iterdir())
+    assert (runs[-1] / "remote_content_hash.parquet").exists()
+    manifest = json.loads((runs[-1] / "manifest.json").read_text())
+    assert manifest["error_count"] == 1
+
+
+def test_content_hash_remote_without_compare_index_exits_2(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """Issue #89: no --compare-index refuses before anything is shipped."""
+    fake_run, calls = fake_run_factory([(0, "")] * 6)
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    result = runner.invoke(
+        cli.app,
+        [
+            "content-hash-remote",
+            "--host",
+            "user@example",
+            "--remote-index",
+            "/tmp/node-index.csv",
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2
+    assert calls == []  # nothing is shipped
+
+
+def test_content_hash_remote_missing_remote_index_exits_2(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """Issue #89: --remote-index is a required input (exit 2 when absent)."""
+    fake_run, calls = fake_run_factory([(0, "")] * 6)
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    compare = _compare_parquet(tmp_path / "compare.parquet", [])
+    result = runner.invoke(
+        cli.app,
+        [
+            "content-hash-remote",
+            "--host",
+            "user@example",
+            "--compare-index",
+            str(compare),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2
+    assert calls == []
+
+
+def test_content_hash_remote_ssh_failure_exits_2(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """Issue #89: a failed remote step exits 2 with a clear message."""
+    fake_run, calls = fake_run_factory([(0, ""), (1, "ssh: connect failed\n")])
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    compare = _compare_parquet(tmp_path / "compare.parquet", [])
+    result = runner.invoke(
+        cli.app,
+        [
+            "content-hash-remote",
+            "--host",
+            "user@example",
+            "--remote-index",
+            "/tmp/node-index.csv",
+            "--compare-index",
+            str(compare),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2
+    assert len(calls) == 2  # no further steps after the failure
+    assert "may remain" in result.output
+
+
+def test_content_hash_remote_corrupt_repatriated_csv_exits_2(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """Issue #89: a wrong-shape repatriated CSV exits 2, not a pandas traceback."""
+
+    def on_call(index: int, args: list[str]) -> None:
+        if index == 4:
+            pathlib.Path(args[3]).write_text("foo,bar\n1,2\n", encoding="utf-8")
+
+    fake_run, _calls = fake_run_factory([(0, "")] * 6, on_call=on_call)
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    compare = _compare_parquet(tmp_path / "compare.parquet", [])
+    result = runner.invoke(
+        cli.app,
+        [
+            "content-hash-remote",
+            "--host",
+            "user@example",
+            "--remote-index",
+            "/tmp/node-index.csv",
+            "--compare-index",
+            str(compare),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2
+    assert "missing required columns" in " ".join(result.output.split())

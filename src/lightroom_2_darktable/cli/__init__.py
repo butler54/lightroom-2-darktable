@@ -101,6 +101,11 @@ _GROUP_COLUMNS = (
 # BucketAssignment.source; `l2d content-hash --source`).
 _CONTENT_SOURCES = ("local", "nas", "donnager")
 
+# Columns the repatriated remote content-hash CSV must carry
+# (contracts/cli.md `l2d content-hash-remote`).
+REMOTE_CONTENT_HASH_COLUMNS = ("path", "content_hash", "status")
+REMOTE_CONTENT_HASH_TABLE = "remote_content_hash"
+
 
 def _require_columns(
     frame: pd.DataFrame, columns: tuple[str, ...], label: str
@@ -141,6 +146,65 @@ def _read_parquet(path: pathlib.Path, label: str) -> pd.DataFrame:
     except (OSError, ValueError) as exc:
         console.err.print(f"[red]cannot read {label} {path}: {exc}[/red]")
         raise typer.Exit(code=2) from exc
+
+
+def _matched_shas(compare_indexes: list[pathlib.Path]) -> set[str]:
+    """Union of the ``sha256`` columns across the compare indexes.
+
+    Args:
+        compare_indexes: Parquet indexes whose ``sha256`` values are the
+            digests already matched in the compared population.
+
+    Returns:
+        The matched digest set; null/empty cells are ignored.
+
+    Raises:
+        typer.Exit: Exit code 2 on a missing, corrupt, or wrong-shape
+            compare index (T045 pattern).
+    """
+    matched: set[str] = set()
+    for path in compare_indexes:
+        if not path.exists():
+            console.err.print(f"[red]compare index {path} does not exist[/red]")
+            raise typer.Exit(code=2)
+        frame = _read_parquet(path, f"compare index {path}")
+        if "sha256" not in frame.columns:
+            console.err.print(
+                f"[red]compare index {path} is missing the sha256 column[/red]"
+            )
+            raise typer.Exit(code=2)
+        matched.update(
+            str(value) for value in frame["sha256"].dropna().tolist() if str(value)
+        )
+    return matched
+
+
+def _run_ssh(
+    args: list[str], desc: str, host: str, *, allow_codes: tuple[int, ...] = (0,)
+) -> subprocess.CompletedProcess[str]:
+    """Run one ssh/scp step, exiting 2 on failure (T038 pattern).
+
+    Args:
+        args: The full command line (``scp``/``ssh`` first).
+        desc: Human-readable step description for the error text.
+        host: Remote host (surfaced in the stranded-artifacts warning).
+        allow_codes: Remote exit codes that count as success.
+
+    Returns:
+        The completed process.
+
+    Raises:
+        typer.Exit: Exit code 2 when the step fails or its stderr carries
+            a traceback (a zero exit can still hide a crash, T042).
+    """
+    proc = subprocess.run(args, capture_output=True, text=True, check=False)
+    if proc.returncode not in allow_codes or "Traceback" in proc.stderr:
+        console.err.print(
+            f"[red]{desc} failed (completed remote artifacts may remain"
+            f" on {host}):[/red] {proc.stderr.strip()}"
+        )
+        raise typer.Exit(code=2)
+    return proc
 
 
 def _require_index_columns(
@@ -372,40 +436,33 @@ def fetch_remote_index(
     remote_csv = f"/tmp/l2d-index-{run.name}.csv"  # noqa: S108
     local_csv = run / "remote-index.csv"
 
-    def run_ssh(args: list[str], desc: str, *, allow_codes: tuple[int, ...] = (0,)) -> subprocess.CompletedProcess[str]:
-        proc = subprocess.run(args, capture_output=True, text=True, check=False)
-        if proc.returncode not in allow_codes or "Traceback" in proc.stderr:
-            console.err.print(
-                f"[red]{desc} failed (completed remote artifacts may remain"
-                f" on {host}):[/red] {proc.stderr.strip()}"
-            )
-            raise typer.Exit(code=2)
-        return proc
-
     console.out.print(f"shipping indexer to {host}...")
-    run_ssh(
+    _run_ssh(
         ["scp", "-q", indexer_local.as_posix(), f"{host}:{remote_script}"],
         "scp indexer",
+        host,
     )
     console.out.print(f"running indexer on {host} against {root}...")
     # Remote exit 3 = completed with unreadable files; the CSV is complete
     # (error rows included), so a multi-hour node-local index is NOT
     # discarded (T042, contracts/cli.md exit codes).
     remote_partial_exit = 3
-    remote = run_ssh(
+    remote = _run_ssh(
         ["ssh", host, "python3", remote_script, root, remote_csv],
         "remote indexing",
+        host,
         allow_codes=(0, remote_partial_exit),
     )
     remote_errors = remote.returncode == remote_partial_exit
     if remote_errors:
         console.err.print(f"[yellow]remote indexer:[/yellow] {remote.stderr.strip()}")
     console.out.print("repatriating index...")
-    run_ssh(
+    _run_ssh(
         ["scp", "-q", f"{host}:{remote_csv}", local_csv.as_posix()],
         "scp index back",
+        host,
     )
-    run_ssh(["ssh", host, "rm", remote_script, remote_csv], "remote cleanup")
+    _run_ssh(["ssh", host, "rm", remote_script, remote_csv], "remote cleanup", host)
 
     try:
         frame = nas_index.load_nas_index(local_csv)
@@ -440,21 +497,36 @@ def fetch_remote_index(
 @app.command()
 def content_hash(
     index: pathlib.Path | None = None,
+    compare_index: list[pathlib.Path] = typer.Option(  # noqa: B008 (typer idiom)
+        [],
+        "--compare-index",
+        help="Index whose sha256 column holds matched digests; repeatable. "
+        "Matched rows are reused and only the unmatched remainder is hashed.",
+    ),
     source: str = "local",
     output_dir: pathlib.Path | None = None,
 ) -> None:
     """Build metadata-stripped content hashes for the unmatched remainder (US1).
+
+    The matched SHA-256 digests are the union of the ``sha256`` column
+    across the ``--compare-index`` files (FR-002, research R7); matched
+    rows are ``reused`` (never re-hashed) and only the unmatched
+    remainder is hashed. Without ``--compare-index`` the command exits
+    2 — a full-index hash is not a mode we use.
 
     Hash errors are recorded (``content_hash_status=error``), not fatal:
     they flow to bucket 7 (FR-005).
 
     Args:
         index: FileRecord parquet; defaults to the latest ``file_index``.
+        compare_index: Indexes whose ``sha256`` values are the matched
+            digests of the compared population.
         source: Population label recorded in the manifest.
         output_dir: Run-dir root override.
 
     Raises:
-        typer.Exit: Exit code 2 on a missing/corrupt/wrong-shape index.
+        typer.Exit: Exit code 2 on a missing/corrupt/wrong-shape index
+            or compare index, or when no ``--compare-index`` is given.
     """
     if source not in _CONTENT_SOURCES:
         console.err.print(
@@ -462,6 +534,15 @@ def content_hash(
             f"expected one of {list(_CONTENT_SOURCES)}[/red]"
         )
         raise typer.Exit(code=2)
+    if not compare_index:
+        console.err.print(
+            "[red]--compare-index is required: without it every row would "
+            "be re-hashed (a full-index hash is not a mode we use); pass at "
+            "least one index whose sha256 column holds the SHA-256 digests "
+            "already matched in the compared population[/red]"
+        )
+        raise typer.Exit(code=2)
+    matched = _matched_shas(compare_index)
     index_path = index or outputs.find_latest_table("file_index")
     if index_path is None or not index_path.exists():
         console.err.print("[red]no local index found; run `l2d scan` first[/red]")
@@ -471,7 +552,7 @@ def content_hash(
     except (OSError, ValueError) as exc:
         console.err.print(f"[red]cannot read index {index_path}: {exc}[/red]")
         raise typer.Exit(code=2) from exc
-    hashed = content_index.build_content_hash_index(frame)
+    hashed = content_index.build_content_hash_index(frame, matched_shas=matched)
     status_column = hashed[content_index.CONTENT_HASH_STATUS_COLUMN]
     counts = {
         status: int(status_column.eq(status).sum())
@@ -487,7 +568,11 @@ def content_hash(
     table_path = content_index.write_content_hash_index(hashed, run)
     outputs.write_manifest(
         run,
-        inputs={"index": index_path.as_posix(), "source": source},
+        inputs={
+            "index": index_path.as_posix(),
+            "source": source,
+            "compare_index": ",".join(path.as_posix() for path in compare_index),
+        },
         row_counts={content_index.CONTENT_HASH_TABLE: len(hashed)},
         error_count=errors,
     )
@@ -499,6 +584,163 @@ def content_hash(
     )
     outputs.write_summary(summary, run)
     console.out.print(summary)
+
+
+@app.command()
+def content_hash_remote(
+    host: str = "chris@donnager-linux.story-beta.ts.net",
+    remote_index: str = typer.Option(
+        ...,
+        help="Path ON the node to its CSV index (relevant_files.csv shape).",
+    ),
+    compare_index: list[pathlib.Path] = typer.Option(  # noqa: B008 (typer idiom)
+        [],
+        "--compare-index",
+        help="Index whose sha256 column holds matched digests; repeatable. "
+        "Matched rows are skipped and only the unmatched remainder is "
+        "hashed on the node.",
+    ),
+    output_dir: pathlib.Path | None = None,
+) -> None:
+    """Content-hash the node's unmatched remainder ON the node (FR-011).
+
+    Ships the stdlib-only ``content_hash`` parser plus a file holding
+    the matched SHA-256 set (union of the ``--compare-index``
+    ``sha256`` columns) to the node; the node's own CSV index is read
+    there and its unmatched image/raw remainder is hashed with the
+    SAME parser the local ``l2d content-hash`` path uses
+    (constitution Principle V: remote files are never read over
+    SSH/mounts per file). Only the small CSV result
+    (``path``, ``content_hash``, ``status``) is repatriated and
+    converted to parquet under the XDG data dir.
+
+    Args:
+        host: Remote node (ssh destination).
+        remote_index: Path ON the node to its ``relevant_files.csv``.
+        compare_index: Local indexes whose ``sha256`` values are the
+            matched digests of the compared population.
+        output_dir: Run-dir root override.
+
+    Raises:
+        typer.Exit: Exit 2 on missing ``--compare-index``, a bad compare
+            index, or a failed SSH/SCP; 3 when the remote hasher
+            completed with hash-error rows (the CSV is still
+            repatriated and converted).
+    """
+    if not compare_index:
+        console.err.print(
+            "[red]--compare-index is required: without it every row on the "
+            "node would be re-hashed (a full-index hash is not a mode we "
+            "use); pass at least one index whose sha256 column holds the "
+            "SHA-256 digests already matched in the compared population[/red]"
+        )
+        raise typer.Exit(code=2)
+    matched = _matched_shas(compare_index)
+    run = outputs.new_run_dir(output_dir)
+    hasher_local = pathlib.Path(__file__).parent / "remote" / "content_hasher.py"
+    parser_local = pathlib.Path(__file__).parent / "content_hash.py"
+    # These /tmp paths live on the REMOTE node, not locally (S108 false
+    # positive); the run-scoped names avoid collisions.
+    remote_hasher = f"/tmp/l2d-content-hasher-{run.name}.py"  # noqa: S108
+    remote_parser = f"/tmp/l2d-content-hash-{run.name}.py"  # noqa: S108
+    remote_matched = f"/tmp/l2d-matched-shas-{run.name}.txt"  # noqa: S108
+    remote_csv = f"/tmp/l2d-content-hash-{run.name}.csv"  # noqa: S108
+    local_matched = run / "matched_shas.txt"
+    local_csv = run / "remote_content_hash.csv"
+    local_matched.write_text(
+        "".join(f"{sha}\n" for sha in sorted(matched)), encoding="utf-8"
+    )
+
+    console.out.print(f"shipping content-hash parser to {host}...")
+    _run_ssh(
+        ["scp", "-q", hasher_local.as_posix(), f"{host}:{remote_hasher}"],
+        "scp hasher",
+        host,
+    )
+    _run_ssh(
+        ["scp", "-q", parser_local.as_posix(), f"{host}:{remote_parser}"],
+        "scp parser",
+        host,
+    )
+    _run_ssh(
+        ["scp", "-q", local_matched.as_posix(), f"{host}:{remote_matched}"],
+        "scp matched shas",
+        host,
+    )
+    console.out.print(f"content-hashing {remote_index} on {host}...")
+    # Remote exit 3 = completed with hash-error rows; the CSV is complete
+    # (error rows included), so a long node-local run is NOT discarded
+    # (T042 pattern, contracts/cli.md exit codes).
+    remote_partial_exit = 3
+    remote = _run_ssh(
+        [
+            "ssh",
+            host,
+            "python3",
+            remote_hasher,
+            remote_index,
+            remote_matched,
+            remote_csv,
+        ],
+        "remote content hashing",
+        host,
+        allow_codes=(0, remote_partial_exit),
+    )
+    remote_errors = remote.returncode == remote_partial_exit
+    if remote_errors:
+        console.err.print(f"[yellow]remote hasher:[/yellow] {remote.stderr.strip()}")
+    console.out.print("repatriating content hashes...")
+    _run_ssh(
+        ["scp", "-q", f"{host}:{remote_csv}", local_csv.as_posix()],
+        "scp content hashes back",
+        host,
+    )
+    _run_ssh(
+        ["ssh", host, "rm", remote_hasher, remote_parser, remote_matched, remote_csv],
+        "remote cleanup",
+        host,
+    )
+
+    try:
+        frame = pd.read_csv(local_csv)
+    except (OSError, ValueError) as exc:
+        console.err.print(
+            f"[red]cannot read repatriated content hashes {local_csv}: {exc}[/red]"
+        )
+        raise typer.Exit(code=2) from exc
+    _require_columns(
+        frame, REMOTE_CONTENT_HASH_COLUMNS, f"repatriated content hashes {local_csv}"
+    )
+    table_path = outputs.write_table(frame, REMOTE_CONTENT_HASH_TABLE, run)
+    errors = int(frame["status"].eq(content_index.STATUS_ERROR).sum())
+    computed = int(frame["status"].eq(content_index.STATUS_COMPUTED).sum())
+    outputs.write_manifest(
+        run,
+        inputs={
+            "host": host,
+            "remote_index": remote_index,
+            "compare_index": ",".join(path.as_posix() for path in compare_index),
+        },
+        row_counts={REMOTE_CONTENT_HASH_TABLE: len(frame)},
+        error_count=errors,
+    )
+    warning = (
+        "\n".join(line for line in remote.stderr.splitlines() if "error" in line)
+        if remote_errors
+        else ""
+    )
+    summary = (
+        f"content-hash-remote: {len(frame)} unmatched rows hashed on "
+        f"{host}:{remote_index}\n"
+        f"{warning}\n"
+        f"  computed: {computed}\n"
+        f"  hash-error rows (bucket 7, FR-005): {errors}\n"
+        f"  table: {table_path}"
+    ).strip() + "\n"
+    outputs.write_summary(summary, run)
+    console.out.print(summary)
+    if remote_errors:
+        raise typer.Exit(code=3)
 
 
 @app.command()

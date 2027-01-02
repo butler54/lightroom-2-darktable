@@ -24,16 +24,45 @@ Build metadata-stripped content hashes for the unmatched remainder
 (research R7: reuse existing SHA-256 matches; hash only unmatched rows).
 
 ```text
-l2d content-hash [--index PATH] [--source local|nas|donnager] [--output-dir PATH]
+l2d content-hash [--index PATH] [--compare-index PATH]...
+                 [--source local|nas|donnager] [--output-dir PATH]
 ```
 
-- Reads a FileRecord index (parquet), selects rows whose `sha256` is
-  unmatched in the population being compared, and computes
-  `content_hash` per `content_hash.py` (research R1–R5).
+- `--compare-index` (repeatable, **required**): the matched SHA-256
+  digests are the union of the `sha256` column across the given
+  indexes. Rows whose `sha256` is in that set are `reused` (never
+  re-hashed); only the unmatched remainder is hashed per
+  `content_hash.py` (research R1–R5). Omitting `--compare-index`
+  exits 2 — a full-index hash is not a mode we use.
 - Writes `content_hash.parquet` (FileRecord columns + `content_hash`,
   `content_hash_status`) + manifest into a new run dir.
 - `hash-error` rows carry `content_hash_status=error` and flow to
   bucket 7 (FR-005).
+
+## `l2d content-hash-remote`
+
+Content-hash the unmatched remainder ON the remote node
+(constitution Principle V, FR-011).
+
+```text
+l2d content-hash-remote --host HOST --remote-index PATH
+                        [--compare-index PATH]... [--output-dir PATH]
+```
+
+- Ships the stdlib-only `content_hash` parser plus a file holding the
+  matched SHA-256 set (the union of the `--compare-index` `sha256`
+  columns) to the node; `--remote-index` names the node's own CSV index
+  (`relevant_files.csv` shape) ON the node. Omitting `--compare-index`
+  exits 2, same rule as `content-hash`.
+- On the node, rows whose `sha` is in the matched set are skipped and
+  the unmatched image/raw remainder is hashed with the SAME parser the
+  local path uses; only the small CSV result (`path`, `content_hash`,
+  `status`) is repatriated and converted to `remote_content_hash.parquet`
+  under the XDG data dir. Remote files are never read over SSH/mounts
+  per file.
+- Exit codes: `0` success; `2` bad/missing inputs or failed SSH/SCP;
+  `3` the remote hasher completed with hash-error rows (the CSV is
+  still repatriated and converted).
 
 ## `l2d classify`
 

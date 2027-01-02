@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import pathlib
 from collections import Counter
@@ -13,7 +14,7 @@ import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
-from lightroom_2_darktable import bucket23, cli
+from lightroom_2_darktable import bucket23, cli, content_hash
 from lightroom_2_darktable import outputs as outputs_mod
 
 runner = CliRunner()
@@ -506,6 +507,20 @@ def _index_parquet(path: pathlib.Path, rows: list[dict[str, object]]) -> pathlib
     return path
 
 
+def _compare_parquet(path: pathlib.Path, shas: list[str]) -> pathlib.Path:
+    """Write a compare-index parquet holding matched sha256 digests.
+
+    Args:
+        path: Destination parquet path.
+        shas: Matched SHA-256 digests (the union set across indexes).
+
+    Returns:
+        The written path.
+    """
+    pd.DataFrame({"sha256": shas}).to_parquet(path)
+    return path
+
+
 def _nas_csv(
     path: pathlib.Path, rows: list[tuple[str, str, str, str, str]]
 ) -> pathlib.Path:
@@ -643,9 +658,18 @@ def test_content_hash_happy_path_writes_run(
             _record(f"{tree.as_posix()}/archives/z.zip", "archive", extension="zip"),
         ],
     )
+    compare = _compare_parquet(tmp_path / "compare.parquet", ["ff" * 32])
     result = runner.invoke(
         cli.app,
-        ["content-hash", "--index", str(index), "--output-dir", str(tmp_path)],
+        [
+            "content-hash",
+            "--index",
+            str(index),
+            "--compare-index",
+            str(compare),
+            "--output-dir",
+            str(tmp_path),
+        ],
     )
     assert result.exit_code == 0, result.output
     run = _latest_run(tmp_path)
@@ -667,12 +691,15 @@ def test_content_hash_happy_path_writes_run(
 
 def test_content_hash_missing_index_exits_2(tmp_path: pathlib.Path) -> None:
     """T012: a missing index parquet exits 2."""
+    compare = _compare_parquet(tmp_path / "compare.parquet", [])
     result = runner.invoke(
         cli.app,
         [
             "content-hash",
             "--index",
             str(tmp_path / "nope.parquet"),
+            "--compare-index",
+            str(compare),
             "--output-dir",
             str(tmp_path),
         ],
@@ -682,11 +709,20 @@ def test_content_hash_missing_index_exits_2(tmp_path: pathlib.Path) -> None:
 
 def test_content_hash_corrupt_index_exits_2(tmp_path: pathlib.Path) -> None:
     """T012: a corrupt-but-present parquet exits 2 with a clear message."""
+    compare = _compare_parquet(tmp_path / "compare.parquet", [])
     corrupt = tmp_path / "corrupt.parquet"
     corrupt.write_text("this is not a parquet file")
     result = runner.invoke(
         cli.app,
-        ["content-hash", "--index", str(corrupt), "--output-dir", str(tmp_path)],
+        [
+            "content-hash",
+            "--index",
+            str(corrupt),
+            "--compare-index",
+            str(compare),
+            "--output-dir",
+            str(tmp_path),
+        ],
     )
     assert result.exit_code == 2
     assert "cannot read index" in _oneline(result.output)
@@ -694,10 +730,19 @@ def test_content_hash_corrupt_index_exits_2(tmp_path: pathlib.Path) -> None:
 
 def test_content_hash_wrong_shape_index_exits_2(tmp_path: pathlib.Path) -> None:
     """T012: a parquet missing required FileRecord columns exits 2."""
+    compare = _compare_parquet(tmp_path / "compare.parquet", [])
     index = _wrong_shape_parquet(tmp_path, ["path"])
     result = runner.invoke(
         cli.app,
-        ["content-hash", "--index", str(index), "--output-dir", str(tmp_path)],
+        [
+            "content-hash",
+            "--index",
+            str(index),
+            "--compare-index",
+            str(compare),
+            "--output-dir",
+            str(tmp_path),
+        ],
     )
     assert result.exit_code == 2
     assert "missing required columns" in _oneline(result.output)
@@ -706,12 +751,15 @@ def test_content_hash_wrong_shape_index_exits_2(tmp_path: pathlib.Path) -> None:
 def test_content_hash_bad_source_exits_2(tmp_path: pathlib.Path) -> None:
     """contracts/cli.md: --source must name a known population."""
     index = _fake_index(tmp_path)
+    compare = _compare_parquet(tmp_path / "compare.parquet", [])
     result = runner.invoke(
         cli.app,
         [
             "content-hash",
             "--index",
             str(index),
+            "--compare-index",
+            str(compare),
             "--source",
             "mars",
             "--output-dir",
@@ -719,6 +767,107 @@ def test_content_hash_bad_source_exits_2(tmp_path: pathlib.Path) -> None:
         ],
     )
     assert result.exit_code == 2
+
+
+def test_content_hash_compare_index_reuses_matched_rows(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Issue #89: matched rows are reused; only the remainder is computed."""
+    base = FIXTURES / "content" / "base.jpg"
+    reencoded = FIXTURES / "content" / "reencoded.jpg"
+    base_sha = hashlib.sha256(base.read_bytes()).hexdigest()
+    index = _index_parquet(
+        tmp_path / "index.parquet",
+        [
+            _record(base.as_posix(), "image", sha256=base_sha),
+            _record(reencoded.as_posix(), "image"),
+        ],
+    )
+    # repeatable: the union across both compare indexes matches base.jpg
+    compare_a = _compare_parquet(tmp_path / "compare-a.parquet", [base_sha])
+    compare_b = _compare_parquet(tmp_path / "compare-b.parquet", ["ee" * 32])
+    result = runner.invoke(
+        cli.app,
+        [
+            "content-hash",
+            "--index",
+            str(index),
+            "--compare-index",
+            str(compare_a),
+            "--compare-index",
+            str(compare_b),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    run = _latest_run(tmp_path)
+    hashed = pd.read_parquet(run / "content_hash.parquet")
+    statuses = dict(
+        zip(hashed["path"].tolist(), hashed["content_hash_status"].tolist())
+    )
+    assert statuses[base.as_posix()] == "reused"
+    assert statuses[reencoded.as_posix()] == "computed"
+    rows = hashed.set_index("path")
+    # reused rows keep a null content hash (the SHA match is identity)
+    assert pd.isna(rows.loc[base.as_posix(), "content_hash"])
+    assert (
+        rows.loc[reencoded.as_posix(), "content_hash"]
+        == content_hash.content_hash_file(reencoded)
+    )
+
+
+def test_content_hash_without_compare_index_exits_2(tmp_path: pathlib.Path) -> None:
+    """Issue #89: no --compare-index refuses to hash the entire index."""
+    index = _fake_index(tmp_path)
+    result = runner.invoke(
+        cli.app,
+        ["content-hash", "--index", str(index), "--output-dir", str(tmp_path)],
+    )
+    assert result.exit_code == 2
+    assert "--compare-index is required" in _oneline(result.output)
+
+
+def test_content_hash_missing_compare_index_exits_2(tmp_path: pathlib.Path) -> None:
+    """Issue #89: a missing compare-index parquet exits 2."""
+    index = _fake_index(tmp_path)
+    result = runner.invoke(
+        cli.app,
+        [
+            "content-hash",
+            "--index",
+            str(index),
+            "--compare-index",
+            str(tmp_path / "nope.parquet"),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2
+    assert "does not exist" in _oneline(result.output)
+
+
+def test_content_hash_compare_index_missing_sha_column_exits_2(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Issue #89: a compare index without a sha256 column exits 2."""
+    index = _fake_index(tmp_path)
+    compare = tmp_path / "compare.parquet"
+    pd.DataFrame({"path": []}).to_parquet(compare)
+    result = runner.invoke(
+        cli.app,
+        [
+            "content-hash",
+            "--index",
+            str(index),
+            "--compare-index",
+            str(compare),
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2
+    assert "sha256" in _oneline(result.output)
 
 
 def test_classify_happy_path_writes_buckets_and_matrix(
